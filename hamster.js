@@ -132,10 +132,11 @@ export function buildHamster(){
   const S={
     action:'idle', t:0, dur:0, next:'idle',
     blinkT:1.4+Math.random()*2, blink:0, lookX:0, lookY:0,
-    breath:0, hopY:0, leanZ:0, leanX:0, squash:1,
+    breath:0, hopY:0, leanZ:0, leanX:0, squash:1, sad:false,
   };
 
   function setAction(name,dur,next='idle'){ S.action=name; S.t=0; S.dur=dur; S.next=next; }
+  function setSad(v){ S.sad=!!v; }
 
   const _v=new THREE.Vector3();
   function update(dt,time){
@@ -144,8 +145,10 @@ export function buildHamster(){
     S.blinkT-=dt;
     if(S.blinkT<=0){S.blink=.14;S.blinkT=1.6+Math.random()*2.8;}
     if(S.blink>0)S.blink=Math.max(0,S.blink-dt*7);
-    const lidY=1-S.blink*.95;
-    eyeL.scale.y=lidY; eyeR.scale.y=lidY;
+    let eyeClose=0;
+    // ears return to their resting pose every frame (wash/sad/animation may tilt them)
+    earL.rotation.x=0; earR.rotation.x=0;
+    earL.rotation.z=.35; earR.rotation.z=-.35;
 
     // ---- action progress
     const p=S.dur?Math.min(1,S.t/S.dur):0;
@@ -154,10 +157,41 @@ export function buildHamster(){
 
     switch(S.action){
       case 'idle':{
-        const b=Math.sin(time*2.1);
-        squashY=1+b*.028; squashXZ=1-b*.014;
-        headTiltZ=Math.sin(time*.7)*.05; headTiltX=Math.sin(time*1.3)*.02;
-        pawLz=.12+Math.sin(time*2.1)*.06; pawRz=-.12-Math.sin(time*2.1)*.06;
+        if(S.sad){ // droopy little hamster when needs are low
+          const b=Math.sin(time*1.2);
+          squashY=1+b*.02-.04; squashXZ=1.02-b*.01;
+          headTiltX=.2+b*.03; headTiltZ=Math.sin(time*.5)*.04;
+          earL.rotation.z=.62; earR.rotation.z=-.62;
+          pawLz=.3; pawRz=-.3;
+        }else{
+          const b=Math.sin(time*2.1);
+          squashY=1+b*.028; squashXZ=1-b*.014;
+          headTiltZ=Math.sin(time*.7)*.05; headTiltX=Math.sin(time*1.3)*.02;
+          pawLz=.12+Math.sin(time*2.1)*.06; pawRz=-.12-Math.sin(time*2.1)*.06;
+        }
+        break;}
+      case 'groom':{ // being brushed: blissful wiggle with closed eyes
+        const w=Math.sin(S.t*7);
+        eyeClose=.9;
+        squashY=1+Math.sin(S.t*7)*.045; squashXZ=1-Math.sin(S.t*7)*.02;
+        leanZ=w*.13; headTiltZ=Math.sin(S.t*4)*.2; headTiltX=.14;
+        pawLz=-.95+w*.2; pawRz=-.95-w*.2; hop=Math.abs(w)*.045;
+        break;}
+      case 'love':{ // blissful sway, eyes closed, paws clasped
+        const w=Math.sin(S.t*3.4);
+        eyeClose=.85;
+        leanZ=w*.15; headTiltZ=w*.26; squashY=1+Math.sin(S.t*6.8)*.025;
+        pawLz=-1.15; pawRz=-1.15; hop=Math.abs(Math.sin(S.t*1.7))*.03;
+        break;}
+      case 'sad':{ // short droop used when something goes wrong
+        const b=Math.sin(time*1.4);
+        headTiltX=.24+b*.02; squashY=.96+b*.015; squashXZ=1.03;
+        earL.rotation.z=.6; earR.rotation.z=-.6; pawLz=.3; pawRz=-.3;
+        break;}
+      case 'cheer':{ // big happy jump with both paws up
+        const j=Math.abs(Math.sin(p*Math.PI*2));
+        hop=j*.42; squashY=1+(1-j)*.08-(j*.06); squashXZ=1+(j*.04);
+        pawLz=-2.4*j; pawRz=-2.4*j; headTiltX=-.18*j;
         break;}
       case 'notice':{ // spots the player: quick pop + look around
         const e=Math.sin(p*Math.PI);
@@ -216,6 +250,10 @@ export function buildHamster(){
     // ---- finish action
     if(S.dur&&S.t>=S.dur){const n=S.next;setAction(n,0);}
 
+    // eyes: blink or happy closed
+    const lidY=1-Math.max(S.blink*.95,eyeClose);
+    eyeL.scale.y=lidY; eyeR.scale.y=lidY;
+
     // ---- apply to rig
     bodyPivot.position.y=hop;
     bodyPivot.rotation.z=leanZ; bodyPivot.rotation.x=leanX;
@@ -228,7 +266,7 @@ export function buildHamster(){
     pawL.position.y=.5+pawLy;pawR.position.y=.5+pawRy;
     pawL.rotation.x=pawLx;pawR.rotation.x=pawRx;
     // idle paw sway when neutral
-    if(!['wave','blush','eat','wash','dance','hug'].includes(S.action)){pawL.position.y=.5+Math.sin(time*2.1)*.01;}
+    if(!['wave','blush','eat','wash','dance','hug','groom','love','cheer'].includes(S.action)){pawL.position.y=.5+Math.sin(time*2.1)*.01;}
     // fluff breathing
     fluff.children.forEach(s=>{const u=s.userData;const k=1+Math.sin(time*3+u.ph)*.06;
       s.position.set(Math.cos(u.a)*u.r*k,u.y,Math.sin(u.a)*u.r*.9*k);});
@@ -253,7 +291,7 @@ export function buildHamster(){
     x.fillStyle='rgba(150,130,220,.9)';x.fillText('z',36,34);return new THREE.CanvasTexture(c);})();
   const zzz=[];for(let i=0;i<3;i++){const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:zTex,transparent:true,depthWrite:false,opacity:0}));sp.scale.setScalar(.01);root.add(sp);zzz.push(sp);}
 
-  const api={root,bodyPivot,head,setAction,update,lookAt,state:S,sleeping:false,
+  const api={root,bodyPivot,head,setAction,setSad,update,lookAt,state:S,sleeping:false,
     get action(){return S.action;}};
   return api;
 }

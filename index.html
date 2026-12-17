@@ -34,11 +34,19 @@
       <span class="logo-line l2">HAMSTER</span>
       <span class="logo-spark s1">✨</span><span class="logo-spark s2">💗</span>
     </div>
-    <p class="start-sub">Маленький хомячок очень тебя ждал…<br>Как тебя зовут?</p>
+    <p class="start-sub" id="start-sub">Маленький хомячок очень тебя ждал…<br>Как тебя зовут?</p>
     <form id="name-form" autocomplete="off">
       <input id="name-input" type="text" maxlength="18" placeholder="Твоё имя" aria-label="Твоё имя" required>
+      <div class="bday-row">
+        <label class="bday-label" for="bday-day">🎂 Твой день рождения</label>
+        <div class="bday-selects">
+          <select id="bday-day" aria-label="День рождения — число"></select>
+          <select id="bday-month" aria-label="День рождения — месяц"></select>
+        </div>
+        <div class="bday-hint">В этот день Хэмми устроит настоящий праздник!</div>
+      </div>
       <button id="start-btn" class="btn-primary" type="submit">
-        <span class="btn-heart">♥</span> Начать игру!
+        <span class="btn-heart">♥</span> <span id="start-btn-text">Начать игру!</span>
       </button>
     </form>
     <div class="start-hint">🎧 включи звук — будет красиво</div>
@@ -54,15 +62,34 @@
 <!-- ===== HUD ===== -->
 <div id="hud" class="hidden">
   <div class="hud-left pop-ui">
+    <div class="hud-topline">
+      <span id="hud-season" class="hud-chip">❄️ Зима</span>
+      <span id="hud-coins" class="coins-pill" title="Монетки">🪙 <b>20</b></span>
+    </div>
     <div class="stat" title="Любовь"><span class="stat-ico">💗</span><div class="bar"><div id="bar-love" style="width:62%"></div></div></div>
     <div class="stat" title="Сытость"><span class="stat-ico">🍓</span><div class="bar"><div id="bar-food" style="width:55%"></div></div></div>
     <div class="stat" title="Настроение"><span class="stat-ico">😊</span><div class="bar"><div id="bar-mood" style="width:70%"></div></div></div>
+    <div class="stat" title="Чистота"><span class="stat-ico">🫧</span><div class="bar"><div id="bar-clean" style="width:75%"></div></div></div>
+    <div class="hud-level">
+      <span id="level-ico">🌱</span>
+      <div class="hud-level-text">
+        <b id="level-title">Новое знакомство</b>
+        <div class="bar bar-thin"><div id="bar-level" style="width:0%"></div></div>
+      </div>
+    </div>
+    <div id="moodlets" class="moodlets"></div>
+    <div class="hud-meta">
+      <span id="tb-date">—</span>
+      <span id="tb-weather" title="Погода">☀️</span>
+      <span id="tb-streak" title="Дней подряд">🔥 0</span>
+    </div>
   </div>
 
   <div class="hud-actions pop-ui">
     <button class="action-btn" data-action="pet"><span class="ico">🤲</span><span class="lbl">Погладить</span></button>
     <button class="action-btn" data-action="feed"><span class="ico">🍓</span><span class="lbl">Покормить</span></button>
     <button class="action-btn" data-action="play"><span class="ico">🎾</span><span class="lbl">Поиграть</span></button>
+    <button class="action-btn" data-action="brush"><span class="ico">🧼</span><span class="lbl">Почистить</span></button>
     <button class="action-btn" data-action="gift"><span class="ico">🎁</span><span class="lbl">Подарить</span></button>
     <button class="action-btn" data-action="photo"><span class="ico">📸</span><span class="lbl">Фото</span></button>
   </div>
@@ -71,6 +98,7 @@
     <button id="achieve-btn" class="icon-btn" title="Достижения">🏅<span id="ach-badge" class="ach-badge hidden"></span></button>
     <button id="daynight-btn" class="icon-btn" title="Сменить день/ночь">🌙</button>
     <button id="sound-btn" class="icon-btn" title="Звук вкл/выкл">🔊</button>
+    <button id="menu-btn" class="icon-btn" title="Меню">⋯</button>
   </div>
 </div>
 
@@ -84,12 +112,158 @@
 </div>
 
 <!-- ===== Achievements panel ===== -->
-<div id="achieve" class="finale hidden">
-  <div class="finale-card ach-card pop-in">
+<div id="achieve" class="modal hidden">
+  <div class="modal-card ach-card pop-in">
+    <button class="modal-close" data-close="achieve" aria-label="Закрыть">✕</button>
     <div class="finale-stars">✦ ⋆ ✧ ⋆ ✦</div>
     <div class="ach-title">Достижения</div>
+    <div id="ach-progress" class="modal-sub"></div>
     <div id="ach-list" class="ach-list"></div>
     <button id="ach-close" class="btn-primary btn-soft">Умница, закрывай ✨</button>
+  </div>
+</div>
+
+<!-- ===== Menu ===== -->
+<div id="menu" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="menu" aria-label="Закрыть">✕</button>
+    <div class="modal-title">Меню</div>
+    <div class="modal-sub">Чем займёмся?</div>
+    <div id="menu-quest" class="quest-banner"></div>
+    <div class="menu-grid">
+      <button class="menu-tile" data-menu="garden"><span class="mi">🌱</span><b>Садик</b><small id="menu-garden-note">грядки и урожай</small></button>
+      <button class="menu-tile" data-menu="shop"><span class="mi">🛒</span><b>Магазин</b><small>семена и лакомства</small></button>
+      <button class="menu-tile" data-menu="bag"><span class="mi">🎒</span><b>Сумочка</b><small id="menu-bag-note">что у нас есть</small></button>
+      <button class="menu-tile" data-menu="journal"><span class="mi">📖</span><b>Дневничок</b><small>наша история</small></button>
+      <button class="menu-tile" data-menu="stargame"><span class="mi">🌟</span><b>Звёздный дождь</b><small>мини-игра</small></button>
+      <button class="menu-tile" data-menu="party"><span class="mi">🎂</span><b>Праздник</b><small>устроить просто так</small></button>
+      <button class="menu-tile" data-menu="settings"><span class="mi">⚙️</span><b>Настройки</b><small>имя, дата, сброс</small></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Garden ===== -->
+<div id="garden-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="garden-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🌱 Садик</div>
+    <div class="modal-sub">Растения растут по дням, а полив ускоряет рост. Дождик поливает грядки сам!</div>
+    <div id="garden-plots" class="plot-grid"></div>
+    <div class="modal-actions">
+      <button id="water-all-btn" class="btn-mini">💧 Полить всё</button>
+      <button id="garden-shop-btn" class="btn-mini ghost">🛒 За семенами</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Seed picker ===== -->
+<div id="seed-picker" class="modal modal-top hidden">
+  <div class="modal-card modal-small pop-in">
+    <button class="modal-close" data-close="seed-picker" aria-label="Закрыть">✕</button>
+    <div class="modal-title">Что посадим?</div>
+    <div class="modal-sub" id="seed-picker-sub">Выбери семечко с грядки №1</div>
+    <div id="seed-list" class="choice-list"></div>
+  </div>
+</div>
+
+<!-- ===== Feed picker ===== -->
+<div id="feed-picker" class="modal modal-top hidden">
+  <div class="modal-card modal-small pop-in">
+    <button class="modal-close" data-close="feed-picker" aria-label="Закрыть">✕</button>
+    <div class="modal-title">Чем угостим?</div>
+    <div class="modal-sub">Угощение из сумочки: сытость, любовь и настроение!</div>
+    <div id="feed-list" class="choice-list"></div>
+  </div>
+</div>
+
+<!-- ===== Shop ===== -->
+<div id="shop-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="shop-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🛒 Магазин</div>
+    <div class="modal-sub">У тебя <span id="shop-coins" class="coins-pill">🪙 20</span></div>
+    <div class="shop-section-title">🌱 Семена</div>
+    <div id="shop-seeds" class="item-list"></div>
+    <div class="shop-section-title">🍪 Лакомства</div>
+    <div id="shop-treats" class="item-list"></div>
+  </div>
+</div>
+
+<!-- ===== Bag ===== -->
+<div id="bag-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="bag-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🎒 Сумочка</div>
+    <div class="modal-sub">Урожай можно покормить хомячка или продать. Семена сажают в садике.</div>
+    <div id="bag-list" class="item-list"></div>
+    <div class="modal-actions">
+      <button id="bag-sell-all" class="btn-mini ghost">💰 Продать весь урожай</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Journal ===== -->
+<div id="journal-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="journal-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">📖 Дневничок Хэмми</div>
+    <div id="journal-stats" class="journal-stats"></div>
+    <div class="shop-section-title">Наши маленькие события</div>
+    <div id="journal-list" class="journal-list"></div>
+  </div>
+</div>
+
+<!-- ===== Settings ===== -->
+<div id="settings-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="settings-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">⚙️ Настройки</div>
+    <div class="settings-row">
+      <label for="set-name">Как тебя зовут?</label>
+      <input id="set-name" type="text" maxlength="18" placeholder="Твоё имя">
+    </div>
+    <div class="settings-row">
+      <label>🎂 Твой день рождения</label>
+      <div class="bday-selects">
+        <select id="set-day" aria-label="День"></select>
+        <select id="set-month" aria-label="Месяц"></select>
+      </div>
+      <div class="bday-hint">В этот день Хэмми поздравит и устроит праздник 🎉</div>
+    </div>
+    <div class="modal-actions">
+      <button id="set-save" class="btn-mini">💾 Сохранить</button>
+      <button id="set-reset" class="btn-mini danger">🗑 Сбросить прогресс</button>
+    </div>
+    <div class="modal-sub small-note">Прогресс хранится в этом браузере. Сброс начнёт всё с самого начала.</div>
+  </div>
+</div>
+
+<!-- ===== Daily letter ===== -->
+<div id="letter-modal" class="modal hidden">
+  <div class="modal-card letter-card pop-in">
+    <div class="letter-paper">
+      <div class="letter-head" id="letter-head">💌 Письмо от Хэмми</div>
+      <div class="letter-text" id="letter-text"></div>
+      <div class="letter-reward" id="letter-reward"></div>
+    </div>
+    <button id="letter-close" class="btn-primary">Спасибо, Хэмми! ♡</button>
+  </div>
+</div>
+
+<!-- ===== Star mini-game ===== -->
+<div id="stargame" class="stargame hidden">
+  <div class="sg-head">
+    <div class="sg-title">🌟 Звёздный дождь</div>
+    <div class="sg-hud"><span>Счёт: <b id="sg-score">0</b></span><span>⏱ <b id="sg-time">20</b> с</span></div>
+  </div>
+  <div id="sg-area"></div>
+  <div id="sg-overlay" class="sg-overlay">
+    <div class="sg-card">
+      <div class="sg-big">🌟</div>
+      <div class="sg-text" id="sg-text">Лови звёздочки, пока они не упали! Каждая — монетка, а золотая — целых три!</div>
+      <button id="sg-start" class="btn-primary">Ловить! ✨</button>
+      <button id="sg-close" class="btn-text">Закрыть</button>
+    </div>
   </div>
 </div>
 
@@ -101,6 +275,11 @@
   <button id="photo-close" class="btn-primary btn-soft">Умница, закрывай ✨</button>
 </div>
 
+<script>
+  window.__bootErrors = [];
+  window.addEventListener('error', e => { window.__bootErrors.push(String(e.message || e.error || e)); });
+  window.addEventListener('unhandledrejection', e => { window.__bootErrors.push('REJECTION: ' + String((e.reason && e.reason.stack) || e.reason)); });
+</script>
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>

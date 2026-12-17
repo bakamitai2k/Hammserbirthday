@@ -344,6 +344,299 @@ export class EmojiRain{
     const k=Math.min(1,u.life);s.scale.setScalar(u.s0*(.6+.4*Math.sin(u.life*9))*k+u.s0*.4);}}
 }
 
+// ---------- garden (6 beds in 3x2) ----------
+export const GARDEN_POS = { x: -1.0, y: 0.5, z: 3.05 };
+
+export function buildGarden(){
+  const g = new THREE.Group();
+  const plots = [];
+  const cols = 3, dx = 0.84, dz = 0.84;
+  const frameMat = M(PAL.wood, { rough: .9 });
+  const soilMat = M(0x8a5a3c, { rough: 1 });
+  const soilDark = M(0x734a30, { rough: 1 });
+  for (let r = 0; r < 2; r++) for (let c = 0; c < cols; c++) {
+    const i = r * cols + c, x = (c - 1) * dx, z = (r - .5) * dz;
+    const pg = new THREE.Group();
+    const frame = shadow(new THREE.Mesh(new THREE.BoxGeometry(.68, .14, .68), frameMat));
+    frame.position.y = .07; pg.add(frame);
+    const soil = new THREE.Mesh(new THREE.BoxGeometry(.58, .07, .58), soilMat);
+    soil.position.y = .135; soil.receiveShadow = true; pg.add(soil);
+    // little furrows
+    for (let k = -1; k <= 1; k++) {
+      const fur = new THREE.Mesh(new THREE.BoxGeometry(.5, .02, .05), soilDark);
+      fur.position.set(0, .175, k * .16); pg.add(fur);
+    }
+    const plant = new THREE.Group(); plant.position.y = .17; pg.add(plant);
+    pg.position.set(x, 0, z);
+    g.add(pg);
+    plots.push({ index: i, x, z, group: pg, plant, crop: null, stage: -1 });
+  }
+  // corner pegs around the garden
+  const pegMat = M(PAL.milk, { rough: .9 });
+  for (const [px, pz] of [[-1.45, -.88], [1.45, -.88], [-1.45, .88], [1.45, .88]]) {
+    const peg = shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.045, .34, 4, 8), pegMat));
+    peg.position.set(px, .22, pz); g.add(peg);
+  }
+  // rail along the back
+  for (const yy of [.2, .32]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(2.94, .045, .04), pegMat);
+    rail.position.set(0, yy, -.88); g.add(rail);
+  }
+  // little sign
+  const signPost = new THREE.Mesh(new THREE.CylinderGeometry(.03, .035, .42, 8), M(PAL.woodDark, { rough: .9 }));
+  signPost.position.set(-1.5, .21, .3); g.add(signPost);
+  const signTex = (() => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 72; const x = c.getContext('2d');
+    x.fillStyle = '#fff6e8'; x.fillRect(0, 0, 128, 72);
+    x.strokeStyle = '#d9a066'; x.lineWidth = 6; x.strokeRect(3, 3, 122, 66);
+    x.font = 'bold 26px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = '#8a5f4a'; x.fillText('🌱 Сад', 64, 38);
+    return new THREE.CanvasTexture(c);
+  })();
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(.42, .24), new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }));
+  sign.position.set(-1.5, .46, .3); sign.rotation.y = .5; g.add(sign);
+  g.position.set(GARDEN_POS.x, GARDEN_POS.y, GARDEN_POS.z);
+  g.userData.plots = plots;
+  return g;
+}
+
+function leafBlob(mat, sx, sy, sz) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), mat);
+  m.scale.set(sx, sy, sz); m.castShadow = true; return m;
+}
+
+// Build a small plant model for a crop at growth stage 0..4
+export function makePlant(cropId, stage) {
+  const g = new THREE.Group();
+  const color = { strawberry: 0xff5d73, carrot: 0xff9a3c, sunflower: 0xffd23f, starberry: 0x8fd0ff }[cropId] || 0xff8fab;
+  const leafMat = M(cropId === 'carrot' ? 0x7fcf7a : 0x8fd08a, { rough: .95 });
+  const leafDark = M(0x6cb86f, { rough: .95 });
+  const fruitMat = M(color, { rough: .55, emissive: cropId === 'starberry' ? color : 0x000000, emissiveIntensity: cropId === 'starberry' ? .55 : 0 });
+  const stemMat = M(0x7cc47a, { rough: .95 });
+  const addStem = (h, r = .028) => {
+    const s = shadow(new THREE.Mesh(new THREE.CylinderGeometry(r * .8, r, h, 7), stemMat));
+    s.position.y = h / 2; g.add(s); return s;
+  };
+  const addLeaves = (n, y, len, tilt = .7) => {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + .4;
+      const pivot = new THREE.Group(); pivot.rotation.y = a; pivot.position.y = y;
+      const l = leafBlob(i % 2 ? leafMat : leafDark, len, len * .22, len * .5);
+      l.position.set(len * .8, 0, 0); l.rotation.z = tilt;
+      pivot.add(l); g.add(pivot);
+    }
+  };
+  if (stage <= 0) {
+    // freshly planted: tiny mound + seed
+    const mound = new THREE.Mesh(new THREE.SphereGeometry(.07, 10, 8), M(0x734a30, { rough: 1 }));
+    mound.scale.y = .5; mound.position.y = .02; g.add(mound);
+    const seed = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), M(0xf6e2c0, { rough: .8 }));
+    seed.position.y = .06; g.add(seed);
+    return g;
+  }
+  if (stage === 1) {
+    addStem(.16, .022); addLeaves(2, .13, .1, .45);
+    return g;
+  }
+  if (stage === 2) {
+    const h = cropId === 'sunflower' ? .42 : .3;
+    addStem(h, .03); addLeaves(4, h * .55, .14, .55);
+    return g;
+  }
+  // stage 3 (budding) and 4 (ready) differ per crop
+  if (cropId === 'sunflower') {
+    const h = stage === 4 ? .8 : .62;
+    addStem(h, .04); addLeaves(6, h * .45, .2, .6);
+    const head = new THREE.Group(); head.position.set(0, h, .03); head.rotation.x = .35; g.add(head);
+    const center = new THREE.Mesh(new THREE.SphereGeometry(stage === 4 ? .095 : .06, 14, 10), M(stage === 4 ? 0x7a4a2a : 0xd9b24a, { rough: .8 }));
+    center.scale.z = .55; head.add(center);
+    if (stage === 4) {
+      for (let i = 0; i < 10; i++) {
+        const a = i / 10 * Math.PI * 2;
+        const p = leafBlob(fruitMat, .075, .13, .03);
+        p.position.set(Math.cos(a) * .15, Math.sin(a) * .15, 0); p.rotation.z = a - Math.PI / 2; head.add(p);
+      }
+      // seeds on the center
+      for (let i = 0; i < 5; i++) {
+        const a = i / 5 * 6.28;
+        const s = new THREE.Mesh(new THREE.SphereGeometry(.018, 6, 5), M(0x4a2c1a, { rough: .8 }));
+        s.position.set(Math.cos(a) * .04, Math.sin(a) * .04, .05); s.scale.z = .5; head.add(s);
+      }
+    }
+  } else if (cropId === 'carrot') {
+    addStem(stage === 4 ? .34 : .26, .03);
+    addLeaves(stage === 4 ? 5 : 3, stage === 4 ? .14 : .12, stage === 4 ? .17 : .12, .8);
+    if (stage === 4) {
+      const top = shadow(new THREE.Mesh(new THREE.ConeGeometry(.075, .18, 10), fruitMat));
+      top.rotation.x = Math.PI; top.position.y = .07; g.add(top);
+      addLeaves(3, .34, .12, .5);
+    }
+  } else if (cropId === 'strawberry') {
+    const h = stage === 4 ? .24 : .2;
+    addStem(h, .026); addLeaves(stage === 4 ? 4 : 2, h * .7, stage === 4 ? .15 : .1, .35);
+    if (stage === 4) {
+      for (const [bx, by, bz] of [[.13, .1, .07], [-.12, .08, .08], [.02, .09, -.13]]) {
+        const b = shadow(new THREE.Mesh(new THREE.SphereGeometry(.07, 12, 10), fruitMat));
+        b.scale.set(1, 1.2, 1); b.position.set(bx, by, bz); g.add(b);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(.055, .035, 8), leafMat);
+        cap.position.set(bx, by + .085, bz); g.add(cap);
+      }
+      const fl = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), M(0xffffff, { rough: .7 }));
+      fl.position.set(-.02, .3, .02); g.add(fl);
+    } else {
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(.04, 8, 6), M(0xffe3ea, { rough: .8 }));
+      bud.position.y = h + .02; g.add(bud);
+    }
+  } else { // starberry
+    const h = stage === 4 ? .32 : .24;
+    addStem(h, .026); addLeaves(stage === 4 ? 4 : 2, h * .6, stage === 4 ? .14 : .1, .45);
+    const starGeo = new THREE.OctahedronGeometry(stage === 4 ? .085 : .045, 0);
+    const positions = stage === 4 ? [[.11, .2, .06], [-.11, .17, .08], [0, .33, -.02]] : [[0, h + .04, 0]];
+    for (const [sx, sy, sz] of positions) {
+      const st = new THREE.Mesh(starGeo, fruitMat);
+      st.position.set(sx, sy, sz); st.castShadow = true; g.add(st);
+    }
+  }
+  return g;
+}
+
+// set the visual of one plot in the garden (rebuilds only when stage/crop changed)
+export function setPlotVisual(plotObj, cropId, stage) {
+  if (plotObj.crop === cropId && plotObj.stage === stage) return;
+  plotObj.crop = cropId; plotObj.stage = stage;
+  while (plotObj.plant.children.length) {
+    const ch = plotObj.plant.children.pop();
+    ch.traverse?.(o => { if (o.geometry) o.geometry.dispose?.(); });
+  }
+  if (!cropId || stage < 0) { plotObj.plant.userData.sway = 0; return; }
+  const p = makePlant(cropId, stage);
+  p.userData.sway = Math.random() * 6.28;
+  plotObj.plant.add(p);
+}
+
+// ---------- mailbox ----------
+export function buildMailbox() {
+  const g = new THREE.Group();
+  const post = shadow(new THREE.Mesh(new THREE.CylinderGeometry(.05, .065, .78, 10), M(PAL.woodDark, { rough: .9 })));
+  post.position.y = .39; g.add(post);
+  const boxG = new THREE.Group(); boxG.position.y = .88; g.add(boxG);
+  const body = shadow(new THREE.Mesh(new THREE.CylinderGeometry(.17, .17, .46, 16, 1, false, 0, Math.PI), M(0xff7ba1, { rough: .6 })));
+  body.rotation.z = Math.PI / 2; body.rotation.y = Math.PI / 2; body.position.y = .1; boxG.add(body);
+  const sideL = new THREE.Mesh(new THREE.CircleGeometry(.17, 16, 0, Math.PI), M(0xff9db8, { rough: .7 }));
+  sideL.rotation.y = -Math.PI / 2; sideL.position.set(-.23, .1, 0); sideL.rotation.z = -Math.PI / 2; boxG.add(sideL);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(.46, .05, .34), M(PAL.milk, { rough: .8 }));
+  base.position.y = .0; boxG.add(base);
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(.3, .025, .03), M(0x7a4758, { rough: .8 }));
+  slot.position.set(0, .1, .17); boxG.add(slot);
+  // flag
+  const flagPivot = new THREE.Group(); flagPivot.position.set(.24, .12, .02);
+  const fp = new THREE.Mesh(new THREE.CylinderGeometry(.013, .013, .3, 6), M(0xffe9a8, { rough: .5 }));
+  fp.position.y = .1; flagPivot.add(fp);
+  const fl = new THREE.Mesh(new THREE.BoxGeometry(.13, .09, .022), M(0xffd166, { rough: .5 }));
+  fl.position.set(.065, .2, 0); flagPivot.add(fl);
+  boxG.add(flagPivot);
+  // floating letter hint
+  const tex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d');
+    x.font = '68px serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('💌', 48, 52);
+    return new THREE.CanvasTexture(c);
+  })();
+  const hint = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
+  hint.position.set(0, 1.62, 0); hint.scale.setScalar(.42); g.add(hint);
+  g.userData = { flagPivot, hint, ph: 0, hasLetter: false };
+  return g;
+}
+
+// ---------- butterflies / fireflies ----------
+function emojiTex(ch, size = 96) {
+  const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d');
+  x.font = `${Math.floor(size * .72)}px serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ch, size / 2, size / 2 + 2);
+  return new THREE.CanvasTexture(c);
+}
+
+function buildButterflies(scene) {
+  const list = [];
+  const defs = [
+    { emoji: '🦋', cx: 2.6, cz: 2.0, rx: 2.2, rz: 1.8, y: 1.7, speed: .55, ph: 0 },
+    { emoji: '🦋', cx: -2.4, cz: 2.2, rx: 1.7, rz: 1.5, y: 1.4, speed: .42, ph: 2.1 },
+    { emoji: '🐝', cx: -1.6, cz: -1.2, rx: 1.5, rz: 1.3, y: 1.3, speed: .7, ph: 4.0 },
+  ];
+  for (const d of defs) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTex(d.emoji), transparent: true, depthWrite: false }));
+    s.scale.setScalar(.3); s.userData = d; scene.add(s); list.push(s);
+  }
+  return list;
+}
+
+function buildFireflies(scene) {
+  const N = 22, pos = new Float32Array(N * 3), seeds = [];
+  for (let i = 0; i < N; i++) {
+    const a = Math.random() * 6.28, r = 3.2 + Math.random() * 2.8;
+    const b = { x: Math.cos(a) * r, z: Math.sin(a) * r, y: .9 + Math.random() * 1.8, ph: Math.random() * 6.28, sp: .3 + Math.random() * .5 };
+    seeds.push(b); pos[i * 3] = b.x; pos[i * 3 + 1] = b.y; pos[i * 3 + 2] = b.z;
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const tex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 1, 32, 32, 30); g.addColorStop(0, 'rgba(255,250,200,1)'); g.addColorStop(.35, 'rgba(255,236,140,.6)'); g.addColorStop(1, 'rgba(255,236,140,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+  })();
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: tex, size: .34, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xfff3b0 }));
+  pts.frustumCulled = false; pts.renderOrder = 2; scene.add(pts);
+  pts.userData.seeds = seeds;
+  return pts;
+}
+
+// ---------- weather effects (rain / snow) ----------
+export class WeatherFX {
+  constructor(scene) {
+    this.type = 'sunny';
+    const mk = (count, size, color, map, opacity) => {
+      const pos = new Float32Array(count * 3), spd = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        pos[i * 3] = (Math.random() - .5) * 15; pos[i * 3 + 1] = .4 + Math.random() * 10; pos[i * 3 + 2] = (Math.random() - .5) * 15;
+        spd[i] = .7 + Math.random() * .6;
+      }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.PointsMaterial({ size, color, map, transparent: true, opacity, depthWrite: false });
+      const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
+      return { pts, pos, spd, count, target: 0, opacity };
+    };
+    this.rain = mk(650, .06, 0xb9dcff, null, 0);
+    this.snow = mk(420, .17, 0xffffff, (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
+      const g = x.createRadialGradient(16, 16, 1, 16, 16, 15); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.6, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c);
+    })(), 0);
+    this.rain.pts.material.blending = THREE.NormalBlending;
+  }
+  setWeather(type) {
+    this.type = type;
+    this.rain.target = type === 'rain' ? .55 : 0;
+    this.snow.target = type === 'snow' ? 1 : 0;
+  }
+  update(dt, time) {
+    for (const sys of [this.rain, this.snow]) {
+      const on = sys.target > 0;
+      sys.pts.material.opacity += (sys.target - sys.pts.material.opacity) * Math.min(1, dt * 2.5);
+      if (sys.pts.material.opacity < .01) continue;
+      const isRain = sys === this.rain;
+      const p = sys.pos;
+      for (let i = 0; i < sys.count; i++) {
+        const k = i * 3, s = sys.spd[i];
+        if (isRain) {
+          p[k + 1] -= dt * 13 * s; p[k] -= dt * 2.2; p[k + 2] += dt * .6;
+          if (p[k + 1] < .35) { p[k + 1] = 9 + Math.random() * 2; p[k] = (Math.random() - .5) * 15 + 3; p[k + 2] = (Math.random() - .5) * 15; }
+        } else {
+          p[k + 1] -= dt * 1.15 * s; p[k] += Math.sin(time * 1.3 + i) * dt * .5; p[k + 2] += Math.cos(time * 1.1 + i * 1.7) * dt * .35;
+          if (p[k + 1] < .4) { p[k + 1] = 9 + Math.random() * 2; p[k] = (Math.random() - .5) * 15; p[k + 2] = (Math.random() - .5) * 15; }
+        }
+      }
+      sys.pts.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+}
+
 // ---------- assemble world ----------
 export function buildWorld(scene){
   const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null};
@@ -355,6 +648,17 @@ export function buildWorld(scene){
   const bed=buildBed();bed.position.set(-4.3,.26,-.1);bed.rotation.y=.9;scene.add(bed);
   W.lights=buildStringLights();scene.add(W.lights);
   scene.add(buildFence());
+
+  // garden
+  W.garden=buildGarden();scene.add(W.garden);
+
+  // mailbox near the house
+  W.mailbox=buildMailbox();W.mailbox.position.set(-1.55,.5,-.55);W.mailbox.rotation.y=.45;scene.add(W.mailbox);
+
+  // critters
+  W.butterflies=buildButterflies(scene);
+  W.fireflies=buildFireflies(scene);
+  W._night=0;
 
   // flowers scattered
   for(let i=0;i<26;i++){const a=Math.random()*6.28,r=3+Math.random()*2.9;
@@ -402,4 +706,24 @@ export function updateWorld(W,time,dt){
   for(const s of W.smoke){const u=s.userData;u.t+=dt*.22;if(u.t>1)u.t-=1;
     const k=u.t;s.position.y=3.15+k*1.4+Math.sin(k*8)*.06;s.position.x=-2.05+Math.sin(k*5)*.18;s.position.z=-2.2+Math.cos(k*4)*.12;
     s.scale.setScalar(.25+k*.7);s.material.opacity=Math.max(0,(1-k)*.5)*k*4*(k<.25?k*4:1);}
+  // garden plants sway
+  if(W.garden){for(const p of W.garden.userData.plots){const plant=p.plant.children[0];
+    if(plant){plant.rotation.z=Math.sin(time*1.8+(plant.userData.sway||0))*.06;}}}
+  // mailbox: flag + bobbing letter hint
+  if(W.mailbox){const u=W.mailbox.userData;
+    const target=u.hasLetter?0:-1.35;u.flagPivot.rotation.z+=(target-u.flagPivot.rotation.z)*Math.min(1,dt*6);
+    const show=u.hasLetter?1:0;u.hint.material.opacity+=(show-u.hint.material.opacity)*Math.min(1,dt*5);
+    u.hint.position.y=1.62+Math.sin(time*2.4)*.07;u.hint.scale.setScalar(u.hasLetter?.42+.04*Math.sin(time*5):.01);}
+  // butterflies flutter by day
+  if(W.butterflies){const vis=(W._night<.5&&!W._rainy)?1:0;
+    for(const b of W.butterflies){const d=b.userData,t=time*d.speed+d.ph;
+      b.position.set(d.cx+Math.cos(t)*d.rx+Math.sin(t*2.3)*.3,d.y+Math.sin(t*3.1)*.28+Math.sin(time*9+d.ph)*.03,d.cz+Math.sin(t*1.3)*d.rz);
+      b.material.opacity+=(vis*(.95)-b.material.opacity)*.06;
+      b.material.rotation=Math.sin(time*16+d.ph)*.25;}}
+  // fireflies at night
+  if(W.fireflies){W.fireflies.material.opacity+=(W._night*.95-W.fireflies.material.opacity)*.05;
+    if(W.fireflies.material.opacity>.02){const pos=W.fireflies.geometry.attributes.position,seeds=W.fireflies.userData.seeds;
+      for(let i=0;i<seeds.length;i++){const s=seeds[i];
+        pos.setXYZ(i,s.x+Math.sin(time*s.sp+s.ph)*.7,s.y+Math.sin(time*s.sp*1.7+s.ph*2)*.35,s.z+Math.cos(time*s.sp*.8+s.ph)*.7);}
+      pos.needsUpdate=true;}}
 }

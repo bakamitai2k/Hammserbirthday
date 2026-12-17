@@ -105,4 +105,38 @@ export class AudioKit {
   fanfare(){ if(!this.ctx)return; const notes=[523,659,784,1047,784,1047];
     notes.forEach((n,i)=>setTimeout(()=>{this._osc(n,'triangle',.4,.14);this._osc(n*2,'sine',.5,.05);},i*130)); }
   camera(){ if(!this.ctx)return; this._osc(1800,'square',.05,.1); setTimeout(()=>this._osc(900,'square',.08,.1),70); }
+
+  // ---------- cozy extras ----------
+  _noise(dur, freq, q, vol, type='bandpass'){ if(!this.ctx)return; const c=this.ctx, len=Math.max(1, c.sampleRate*dur|0), buf=c.createBuffer(1,len,c.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<len;i++){const p=i/len; d[i]=(Math.random()*2-1)*Math.sin(p*Math.PI);}
+    const s=c.createBufferSource(); s.buffer=buf; const f=c.createBiquadFilter(); f.type=type; f.frequency.value=freq; f.Q.value=q;
+    const g=this._env(vol,.03,dur); s.connect(f); f.connect(g); g.connect(this.sfxGain); s.start(); return {freq:f, when:c.currentTime}; }
+  coin(){ if(!this.ctx)return; this._osc(1318,'triangle',.09,.09); setTimeout(()=>this._osc(1760,'triangle',.16,.09),70); }
+  plant(){ if(!this.ctx)return; this._osc(420,'sine',.12,.1,1.6); this._noise(.18,900,.8,.06,'lowpass'); }
+  water(){ if(!this.ctx)return; const n=this._noise(.45,1500,1.2,.09); if(n){ n.freq.frequency.setValueAtTime(900,n.when); n.freq.frequency.linearRampToValueAtTime(2400,n.when+.4);} }
+  harvest(){ if(!this.ctx)return; this._osc(660,'triangle',.1,.11,1.5); setTimeout(()=>this.sparkle(),90); }
+  levelUp(){ if(!this.ctx)return; [523,659,784,1047,1319].forEach((f,i)=>setTimeout(()=>{ this._osc(f,'triangle',.35,.11); this._osc(f*2,'sine',.4,.035); }, i*95)); }
+  mail(){ if(!this.ctx)return; this._noise(.25,2600,.7,.09); setTimeout(()=>this.bell(),160); }
+  brush(){ if(!this.ctx)return; for(let i=0;i<4;i++) setTimeout(()=>this._noise(.09,1800,1.5,.06), i*130); }
+  catchStar(combo=1){ if(!this.ctx)return; const base=880*Math.pow(1.06,Math.min(12,combo||0)); this._osc(base,'sine',.12,.08); setTimeout(()=>this._osc(base*1.5,'sine',.18,.05),50); }
+  missStar(){ if(!this.ctx)return; this._osc(300,'sine',.15,.05,.6); }
+
+  // looping rain ambience (soft filtered noise)
+  setRain(on){
+    if(!this.ctx) return;
+    const c=this.ctx;
+    if(on){
+      if(this._rain) return;
+      const len=c.sampleRate*2, buf=c.createBuffer(1,len,c.sampleRate), d=buf.getChannelData(0);
+      for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+      const src=c.createBufferSource(); src.buffer=buf; src.loop=true;
+      const f=c.createBiquadFilter(); f.type='lowpass'; f.frequency.value=900; f.Q.value=.4;
+      const g=c.createGain(); g.gain.value=0; g.gain.setTargetAtTime(.05,c.currentTime,1.2);
+      src.connect(f); f.connect(g); g.connect(this.master); src.start();
+      this._rain={src,g};
+    } else if(this._rain){
+      const r=this._rain; this._rain=null;
+      try{ r.g.gain.setTargetAtTime(0,c.currentTime,.4); setTimeout(()=>{try{r.src.stop();}catch(e){}},1600); }catch(e){}
+    }
+  }
 }
