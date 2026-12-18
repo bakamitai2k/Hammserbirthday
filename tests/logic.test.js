@@ -233,7 +233,7 @@ describe('data integrity', () => {
     for (const id of SHOP_SEEDS) { expect(ITEMS[id]).toBeTruthy(); expect(CROPS[ITEMS[id].crop]).toBeTruthy(); expect(ITEMS[id].price).toBeGreaterThan(0); }
     for (const id of SHOP_TREATS) { expect(ITEMS[id]).toBeTruthy(); expect(ITEMS[id].price).toBeGreaterThan(0); }
     for (const id of FOOD_IDS) { expect(ITEMS[id].feedable).toBe(true); expect(ITEMS[id].ico).toBeTruthy(); }
-    expect(FOOD_IDS.length).toBe(6);
+    expect(FOOD_IDS.length).toBe(14);
     expect(levelFor(0).idx).toBe(0); expect(levelFor(20).idx).toBe(1); expect(levelFor(100).idx).toBe(LEVELS.length - 1);
     // every achievement is reachable at least by state shape
     const s = createState({ name: 'A' });

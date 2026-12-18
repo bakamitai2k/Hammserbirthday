@@ -2,6 +2,10 @@
 // Miniature island: house, bed, wheel, table+cake, plants, lanterns, rug, gifts, balloons.
 
 import * as THREE from 'three';
+import {
+  ISLAND_R, GROUND_Y, RUG_Y, RUG, HOUSE, TABLE, CAKE_Y, WHEEL, BED, MAILBOX, GIFTS, GARDEN, POND,
+  TREES, LANTERNS, DECOR_LANTERNS, DECOR_FLOWERBEDS, FRIEND_SPOTS, pathStones, generateDecor,
+} from './layout.js';
 
 export const PAL={cream:0xfff6e8,milk:0xfffdf7,pink:0xffb6c9,pinkDeep:0xff8fab,peach:0xffd9c0,lav:0xcdb4f6,mint:0xbde5d3,yellow:0xffe9a8,wood:0xd9a066,woodDark:0xb97f4a,leaf:0x8fd08a,leafDark:0x6cb86f};
 
@@ -49,68 +53,141 @@ export function makeBlobShadow(w=1.2,d=1.2,opacity=.34){
 // ---------- builders ----------
 function buildGround(){
   const g=new THREE.Group();
-  // rounded diorama island (cylinder w/ soft top)
-  const base=shadow(new THREE.Mesh(new THREE.CylinderGeometry(6.4,5.9,1.5,48),M(0xe8b98a,{rough:1})));
-  base.position.y=-.75; g.add(base);
-  const grass=shadow(new THREE.Mesh(new THREE.CylinderGeometry(6.4,6.4,.5,48),M(0x9fdd90,{rough:.96})));
-  grass.position.y=.25; g.add(grass);
-  // dirt rim accent
-  const rim=new THREE.Mesh(new THREE.TorusGeometry(6.4,.12,10,64),M(0x8fc983,{rough:1}));
-  rim.rotation.x=Math.PI/2; rim.position.y=.5; g.add(rim);
+  // ---- layered pastel diorama slice: grass top + soft soil strata ----
+  const R=ISLAND_R;
+  const grass=shadow(new THREE.Mesh(new THREE.CylinderGeometry(R,R,.5,64),M(0x9fdd90,{rough:.96})));
+  grass.position.y=GROUND_Y-.25; g.add(grass);
+  const rim=new THREE.Mesh(new THREE.TorusGeometry(R-.03,.085,10,90),M(0x88cd82,{rough:1}));
+  rim.rotation.x=Math.PI/2; rim.position.y=GROUND_Y-.035; g.add(rim);
+  // strata (top of each layer meets the bottom of the previous one)
+  const strata=[
+    { r:R-.06, top:0,    h:.30, col:0xf6e2c8 }, // cream biscuit soil
+    { r:R-.28, top:-.30, h:.34, col:0xf2c7aa }, // peach clay
+    { r:R-.58, top:-.64, h:.40, col:0xd2bfec }, // lavender rock
+    { r:R-1.05,top:-1.04,h:.28, col:0xb49cd8 }, // deep plum base
+  ];
+  for(const s of strata){
+    const layer=shadow(new THREE.Mesh(new THREE.CylinderGeometry(s.r,s.r-.12,s.h,64),M(s.col,{rough:1})));
+    layer.position.y=s.top-s.h/2; g.add(layer);
+    const trim=new THREE.Mesh(new THREE.TorusGeometry(s.r-.02,.05,8,90),M(0xfffbf2,{rough:1}));
+    trim.rotation.x=Math.PI/2; trim.position.y=s.top; g.add(trim);
+  }
 
-  // pastel rug (round, layered)
-  const rug=new THREE.Mesh(new THREE.CylinderGeometry(2.6,2.6,.06,40),M(PAL.cream,{rough:1}));
-  rug.position.set(0,.53,0); shadow(rug); g.add(rug);
-  const rug2=new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.1,.07,40),M(PAL.pink,{rough:1}));
-  rug2.position.set(0,.535,0); g.add(rug2);
-  const rug3=new THREE.Mesh(new THREE.CylinderGeometry(1.5,1.5,.08,40),M(PAL.milk,{rough:1}));
-  rug3.position.set(0,.54,0); g.add(rug3);
+  // ---- layered round rug (top exactly RUG_Y) ----
+  const rug=(radius,top,h,color)=>{
+    const m=shadow(new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,h,48),M(color,{rough:1})));
+    m.position.set(RUG.x,top-h/2,RUG.z); g.add(m); return m;
+  };
+  rug(2.6,.532,.032,PAL.cream);
+  rug(2.16,.564,.032,PAL.pink);
+  rug(1.6,RUG_Y,.032,PAL.milk);
+  // little stitched ring on the rug
+  const stitch=new THREE.Mesh(new THREE.TorusGeometry(1.86,.018,6,60),M(0xfff4f7,{rough:1}));
+  stitch.rotation.x=Math.PI/2; stitch.position.set(RUG.x,RUG_Y+.002,RUG.z); g.add(stitch);
 
-  // stepping stones path to table
-  for(let i=0;i<6;i++){
-    const s=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.34,.38,.1,7),M(0xf2e3cf,{rough:1})));
-    s.position.set(Math.sin(i*.9)*.5,.55,-1.6-i*.75); s.rotation.y=i; g.add(s);
+  // ---- stepping-stone paths connecting zones ----
+  for(const p of pathStones()){
+    const st=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.27*p.s/.3,.31*p.s/.3,.08,9),M(0xf4e7d4,{rough:1})));
+    st.scale.x=1.25; st.position.set(p.x,groundHeightAtSafe(p.x,p.z)+.035,p.z); st.rotation.y=p.rot; g.add(st);
+    const peb=new THREE.Mesh(new THREE.SphereGeometry(.055,8,6),M(0xe4d2ba,{rough:1}));
+    peb.position.set(p.x+.36,p.y||groundHeightAtSafe(p.x,p.z)+.035,p.z+.24); peb.scale.y=.45; g.add(peb);
   }
   return g;
 }
+function groundHeightAtSafe(x,z){
+  const d=Math.hypot(x-RUG.x,z-RUG.z);
+  if(d<=1.6)return RUG_Y; if(d<=2.16)return .564; if(d<=2.6)return .532; return GROUND_Y;
+}
 
 function buildHouse(){
+  // classic cozy cottage, base at local y = 0
   const g=new THREE.Group();
-  // walls: rounded box-ish (cylinder squashed)
   const walls=shadow(new THREE.Mesh(new THREE.CylinderGeometry(1.25,1.35,1.3,24),M(PAL.milk,{rough:.95})));
-  walls.position.y=1.4; g.add(walls);
-  // roof: cone w/ shingle rings
+  walls.position.y=.65; g.add(walls);
   const roof=shadow(new THREE.Mesh(new THREE.ConeGeometry(1.75,1.35,24),M(PAL.pinkDeep,{rough:.85})));
-  roof.position.y=2.72; g.add(roof);
+  roof.position.y=1.98; g.add(roof);
   for(let i=0;i<3;i++){
     const ring=new THREE.Mesh(new THREE.TorusGeometry(1.55-i*.28,.06,8,28),M(PAL.pink,{rough:.9}));
-    ring.rotation.x=Math.PI/2; ring.position.y=2.2+i*.4; g.add(ring);
+    ring.rotation.x=Math.PI/2; ring.position.y=1.45+i*.4; g.add(ring);
   }
   const knob=new THREE.Mesh(new THREE.SphereGeometry(.13,14,10),M(PAL.yellow,{rough:.6,emissive:PAL.yellow,emissiveIntensity:.25}));
-  knob.position.y=3.42; g.add(knob);
-  // door (arched)
+  knob.position.y=2.68; g.add(knob);
   const door=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.3,6,14),M(PAL.peach,{rough:.8}));
-  door.scale.z=.35; door.position.set(0,1.15,1.28); g.add(door);
+  door.scale.z=.35; door.position.set(0,.65,1.28); g.add(door);
   const knobD=new THREE.Mesh(new THREE.SphereGeometry(.05,10,8),M(0xf7d774,{rough:.4,metal:.3}));
-  knobD.position.set(.16,1.1,1.5); g.add(knobD);
-  // round window w/ glow
+  knobD.position.set(.16,.72,1.44); g.add(knobD);
   const win=new THREE.Mesh(new THREE.CylinderGeometry(.3,.3,.12,20),M(0xfff2c9,{rough:.4,emissive:0xffdf8e,emissiveIntensity:.9}));
-  win.rotation.x=Math.PI/2; win.position.set(-.62,1.75,1.16); g.add(win);
-  // soft window halo (billboard, fades in at dusk)
-  const winGlow=makeGlow(0xffe2a2,1.9,0); winGlow.position.set(-.62,1.75,1.42); g.add(winGlow);
+  win.rotation.x=Math.PI/2; win.position.set(-.62,1.05,1.16); g.add(win);
+  const winGlow=makeGlow(0xffe2a2,1.9,0); winGlow.position.set(-.62,1.05,1.42); g.add(winGlow);
   g.userData.winGlow=winGlow;
   const winFrame=new THREE.Mesh(new THREE.TorusGeometry(.3,.045,10,22),M(PAL.wood,{rough:.8}));
   winFrame.position.copy(win.position); winFrame.rotation.x=Math.PI/2; g.add(winFrame);
-  // flower box under window
   const box=new THREE.Mesh(new THREE.BoxGeometry(.6,.14,.16),M(PAL.woodDark,{rough:.9}));
-  box.position.set(-.62,1.36,1.28); g.add(box);
-  for(let i=0;i<3;i++){const f=buildFlower([PAL.pink,PAL.yellow,PAL.lav][i]);f.position.set(-.82+i*.2,1.44,1.3);g.add(f);}
-  // chimney w/ smoke anchor
+  box.position.set(-.62,.68,1.28); g.add(box);
+  for(let i=0;i<3;i++){const f=buildFlower([PAL.pink,PAL.yellow,PAL.lav][i]);f.position.set(-.82+i*.2,.76,1.3);g.add(f);}
   const chim=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.16,.19,.55,12),M(PAL.peach,{rough:.9})));
-  chim.position.set(.55,3.05,-.4); g.add(chim);
-  // awning stripes over door
+  chim.position.set(.55,2.35,-.4); g.add(chim);
   const awn=new THREE.Mesh(new THREE.CylinderGeometry(.5,.5,.16,12,1,false,0,Math.PI),M(PAL.mint,{rough:.9}));
-  awn.rotation.set(Math.PI/2,0,0); awn.position.set(0,1.72,1.35); awn.scale.z=.5; g.add(awn);
+  awn.rotation.set(Math.PI/2,0,0); awn.position.set(0,1.0,1.35); awn.scale.z=.5; g.add(awn);
+  return g;
+}
+
+// strawberry house (reference 3): pastel sweet cottage with berry roof + leafy crown
+function buildStrawberryHouse(){
+  const g=new THREE.Group();
+  const walls=shadow(new THREE.Mesh(new THREE.CylinderGeometry(1.22,1.34,1.22,24),M(0xfff7ee,{rough:.95})));
+  walls.position.y=.61; g.add(walls);
+  // pink cream trims around the base
+  const baseTrim=shadow(new THREE.Mesh(new THREE.CylinderGeometry(1.38,1.42,.16,24),M(0xffd7e0,{rough:.9})));
+  baseTrim.position.y=.08; g.add(baseTrim);
+  // strawberry roof: big rounded berry cone
+  const roof=shadow(new THREE.Mesh(new THREE.ConeGeometry(1.82,1.72,28),M(0xff7f9a,{rough:.68,env:1})));
+  roof.position.y=2.02; g.add(roof);
+  // cream scalloped rim under roof
+  const roofRim=shadow(new THREE.Mesh(new THREE.TorusGeometry(1.46,.13,10,36),M(0xfff3e6,{rough:.9})));
+  roofRim.rotation.x=Math.PI/2; roofRim.position.y=1.22; g.add(roofRim);
+  // strawberry seeds on the roof surface
+  const seedMat=M(0xffe38a,{rough:.7});
+  for(let i=0;i<26;i++){
+    const t=(i%9)/9, a=i*2.399;
+    const y=1.34+((i*7)%13)/13*1.15, rad=1.82*(1-(y-1.16)/1.72);
+    const seed=shadow(new THREE.Mesh(new THREE.SphereGeometry(.045,8,6),seedMat));
+    seed.scale.set(1,.65,.55);
+    seed.position.set(Math.cos(a)*rad*.97,y,Math.sin(a)*rad*.97);
+    seed.lookAt(0,y+.6,0); g.add(seed);
+  }
+  // leafy crown
+  const leafMat=M(0x7fcf8e,{rough:.85}), leafMat2=M(0x6cbd7d,{rough:.85});
+  for(let i=0;i<7;i++){
+    const a=i/7*Math.PI*2;
+    const leaf=shadow(new THREE.Mesh(new THREE.SphereGeometry(.36,12,8),i%2?leafMat:leafMat2));
+    leaf.scale.set(.75,.18,.42); leaf.position.set(Math.cos(a)*.34,2.86,Math.sin(a)*.34); leaf.rotation.y=-a; leaf.rotation.z=-.35; g.add(leaf);
+  }
+  const stem=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.06,.08,.3,8),M(0x6cbd7d,{rough:.9})));
+  stem.position.y=2.98; stem.rotation.z=.25; g.add(stem);
+  // arched door + mint awning
+  const door=shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.3,.34,6,14),M(0xffe2c4,{rough:.8})));
+  door.scale.z=.35; door.position.set(0,.66,1.26); g.add(door);
+  const doorWin=new THREE.Mesh(new THREE.CircleGeometry(.12,16),M(0xfff2c9,{rough:.4,emissive:0xffdf8e,emissiveIntensity:.7}));
+  doorWin.position.set(0,.82,1.37); g.add(doorWin);
+  const knobD=new THREE.Mesh(new THREE.SphereGeometry(.055,10,8),M(0xf7d774,{rough:.4,metal:.3}));
+  knobD.position.set(.17,.62,1.42); g.add(knobD);
+  const awn=new THREE.Mesh(new THREE.CylinderGeometry(.52,.52,.16,12,1,false,0,Math.PI),M(0xa8e2cf,{rough:.9}));
+  awn.rotation.set(Math.PI/2,0,0); awn.position.set(0,1.02,1.34); awn.scale.z=.5; g.add(awn);
+  // round glowing window
+  const win=new THREE.Mesh(new THREE.CylinderGeometry(.28,.28,.12,20),M(0xfff2c9,{rough:.4,emissive:0xffdf8e,emissiveIntensity:.9}));
+  win.rotation.x=Math.PI/2; win.position.set(-.66,1.0,1.12); g.add(win);
+  const winFrame=new THREE.Mesh(new THREE.TorusGeometry(.28,.05,10,22),M(PAL.wood,{rough:.8}));
+  winFrame.position.copy(win.position); winFrame.rotation.x=Math.PI/2; g.add(winFrame);
+  const winGlow=makeGlow(0xffd9a0,2.0,0); winGlow.position.set(-.66,1.0,1.4); g.add(winGlow);
+  g.userData.winGlow=winGlow;
+  // flower box
+  const box=new THREE.Mesh(new THREE.BoxGeometry(.6,.14,.16),M(PAL.woodDark,{rough:.9}));
+  box.position.set(-.66,.66,1.28); g.add(box);
+  for(let i=0;i<3;i++){const f=buildFlower([PAL.pink,PAL.mint,PAL.yellow][i]);f.position.set(-.86+i*.2,.74,1.3);g.add(f);}
+  // little chimney as a short berry stem
+  const chim=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.13,.16,.5,12),M(0xffd9e2,{rough:.9})));
+  chim.position.set(.5,2.42,-.42); g.add(chim);
   return g;
 }
 
@@ -128,13 +205,16 @@ function buildFlower(color=PAL.pink){
   return g;
 }
 
-function buildTree(){
+function buildTree(variant='round'){
   const g=new THREE.Group();
   const trunk=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.14,.2,.7,10),M(PAL.wood,{rough:.95})));
   trunk.position.y=.35; g.add(trunk);
-  const blobs=[[0,.95,0,.5],[.3,1.1,.1,.36],[-.28,1.05,-.12,.34],[.05,1.35,.05,.3]];
+  const blobs=variant==='pine'
+    ? [[0,.85,0,.5],[0,1.25,0,.4],[0,1.6,0,.3],[0,1.9,0,.2]]
+    : [[0,.95,0,.5],[.3,1.1,.1,.36],[-.28,1.05,-.12,.34],[.05,1.35,.05,.3]];
+  const baseCol=variant==='blossom'?0xffd9e6:(variant==='pine'?0x86cfa0:PAL.leaf);
   for(const[x,y,z,r]of blobs){
-    const b=shadow(new THREE.Mesh(new THREE.SphereGeometry(r,16,12),M(Math.random()<.3?PAL.mint:PAL.leaf,{rough:1})));
+    const b=shadow(new THREE.Mesh(new THREE.SphereGeometry(r,16,12),M(y>1&&variant==='pine'?0x79c393:(Math.random()<.25?PAL.mint:baseCol),{rough:1})));
     b.position.set(x,y,z); g.add(b);
   }
   // pastel blossom dots on the canopy
@@ -148,13 +228,162 @@ function buildTree(){
   return g;
 }
 
+function buildFlowerbed(){
+  const g=new THREE.Group();
+  const soil=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.52,.58,.12,18),M(0x9a6a4a,{rough:1})));
+  soil.position.y=.06; g.add(soil);
+  const rim=new THREE.Mesh(new THREE.TorusGeometry(.56,.045,8,22),M(0xfff3e2,{rough:.9}));
+  rim.rotation.x=Math.PI/2; rim.position.y=.12; g.add(rim);
+  for(let i=0;i<5;i++){
+    const a=i/5*Math.PI*2+.3, r=i===0?0:.3;
+    const f=buildFlower([PAL.pink,PAL.yellow,PAL.lav,PAL.mint,0xffc3d6][i]);
+    f.position.set(Math.cos(a)*r,.13,Math.sin(a)*r); f.scale.setScalar(.9); g.add(f);
+  }
+  return g;
+}
+
+// ---------- meadow friends (pastel, Pooh-inspired original characters) ----------
+function buildFriend(key){
+  const g=new THREE.Group();
+  const blob=(x,y,z,sx,sy,sz,color,rough=.92)=>{
+    const m=shadow(new THREE.Mesh(new THREE.SphereGeometry(1,20,16),M(color,{rough})));
+    m.scale.set(sx,sy,sz); m.position.set(x,y,z); g.add(m); return m;
+  };
+  const eyes=(y,z,gap=.17,r=.035)=>{
+    for(const s of[-1,1]){
+      const e=new THREE.Mesh(new THREE.SphereGeometry(r,10,8),new THREE.MeshBasicMaterial({color:0x3a2c2a}));
+      e.position.set(s*gap,y,z); g.add(e);
+      const h=new THREE.Mesh(new THREE.SphereGeometry(r*.32,8,6),new THREE.MeshBasicMaterial({color:0xffffff}));
+      h.position.set(s*gap-r*.3,y+r*.35,z+r*.72); g.add(h);
+    }
+  };
+  const cheek=(x,y,z,color=0xffb3c6)=>{
+    for(const s of[-1,1]){
+      const c=new THREE.Mesh(new THREE.SphereGeometry(.1,10,8),M(color,{rough:1,transparent:true,opacity:.72}));
+      c.scale.set(1.1,.7,.4); c.position.set(s*x,y,z); g.add(c);
+    }
+  };
+  if(key==='hryunik'){ // piglet — soft pink, round, little ears + snout
+    blob(0,.56,0,.42,.44,.42,0xffc2d3); // body
+    blob(0,.48,.3,.26,.3,.22,0xffe2ea); // belly
+    const head=blob(0,1.05,.1,.38,.36,.36,0xffcbd9);
+    for(const s of[-1,1]){
+      const ear=new THREE.Mesh(new THREE.ConeGeometry(.12,.22,10),M(0xffa9c0,{rough:.9}));
+      ear.position.set(s*.25,1.35,.06); ear.rotation.z=s*.35; ear.castShadow=true; g.add(ear);
+    }
+    const snout=blob(0,1.0,.43,.15,.11,.1,0xff9fb8);
+    for(const s of[-1,1]){const n=new THREE.Mesh(new THREE.SphereGeometry(.022,8,6),M(0xe27a97));n.position.set(s*.05,1.0,.52);g.add(n);}
+    eyes(1.13,.43,.15,.036);
+    cheek(.25,.98,.38);
+    // tiny arms + hooves
+    for(const s of[-1,1]){const a=blob(s*.39,.62,.12,.1,.2,.1,0xffc2d3);a.rotation.z=s*.3;
+      const foot=blob(s*.2,.07,.08,.13,.08,.16,0xf09bb4);}
+    // curly tail
+    const tail=new THREE.Mesh(new THREE.TorusGeometry(.07,.025,6,12,Math.PI*1.4),M(0xffa9c0,{rough:.9}));
+    tail.position.set(0,.6,-.42); tail.rotation.y=Math.PI/2; g.add(tail);
+    // little green scarf
+    const scarf=new THREE.Mesh(new THREE.TorusGeometry(.2,.05,8,18),M(0xa8e2cf,{rough:.9})); scarf.rotation.x=Math.PI/2; scarf.position.set(0,.82,.06); g.add(scarf);
+  } else if(key==='misha'){ // honey bear
+    blob(0,.66,0,.5,.52,.46,0xe8b878);
+    blob(0,.56,.32,.32,.36,.24,0xffe6bd);
+    blob(0,1.28,.08,.42,.4,.39,0xeec287);
+    for(const s of[-1,1]){
+      const ear=blob(s*.3,1.6,.02,.14,.14,.1,0xe2ab6a);
+      const inn=blob(s*.3,1.6,.1,.075,.075,.05,0xffd9b0);
+    }
+    blob(0,1.2,.42,.15,.12,.11,0xffe6bd);
+    const nose=blob(0,1.24,.52,.055,.045,.04,0x5a4034); eyes(1.34,.45,.17,.038);
+    cheek(.27,1.18,.36,0xffc4a8);
+    for(const s of[-1,1]){blob(s*.48,.72,.12,.12,.24,.12,0xe8b878); blob(s*.24,.08,.08,.16,.09,.2,0xd9a261);}
+    // honey pot in one paw
+    const pot=new THREE.Mesh(new THREE.CylinderGeometry(.1,.13,.18,12),M(0xffd27a,{rough:.5})); pot.position.set(.55,.42,.22); g.add(pot);
+    const potRim=new THREE.Mesh(new THREE.TorusGeometry(.1,.025,6,14),M(0xfff1d6,{rough:.8})); potRim.rotation.x=Math.PI/2; potRim.position.set(.55,.52,.22); g.add(potRim);
+    // red-ish tunic
+    const tee=new THREE.Mesh(new THREE.CylinderGeometry(.48,.52,.34,18),M(0xff9f8a,{rough:.9})); tee.position.y=.82; g.add(tee);
+  } else if(key==='tisha'){ // donkey
+    blob(0,.62,0,.4,.42,.44,0xbfc3dc);
+    blob(0,1.08,.08,.34,.34,.34,0xc9cce4);
+    for(const s of[-1,1]){
+      const ear=blob(s*.18,1.5,.02,.09,.26,.07,0xb4b8d2); ear.rotation.z=s*.22;
+      const inn=blob(s*.18,1.48,.085,.045,.16,.03,0xe9b8cb); inn.rotation.z=s*.22;
+    }
+    blob(0,1.02,.38,.17,.14,.12,0xe4d6e6);
+    for(const s of[-1,1]){const n=new THREE.Mesh(new THREE.SphereGeometry(.022,8,6),M(0x5a5068));n.position.set(s*.055,1.05,.49);g.add(n);}
+    eyes(1.18,.4,.16,.036);
+    // floppy mane
+    for(let i=0;i<4;i++){const m=blob(0,1.3-i*.12,-.12-i*.02,.07,.12,.1,0x8f93b8);}
+    for(const s of[-1,1]){blob(s*.38,.6,.12,.09,.2,.09,0xbfc3dc); blob(s*.2,.07,.06,.12,.08,.15,0x8f93b8);}
+    // tail with tuft
+    const tl=new THREE.Mesh(new THREE.CylinderGeometry(.025,.03,.45,6),M(0xbfc3dc)); tl.position.set(0,.62,-.46); tl.rotation.x=.5; g.add(tl);
+    blob(0,.4,-.58,.09,.12,.09,0x8f93b8);
+    // little bow / daisy
+    const star=makeGlow(0xfff0b0,.5,.5); star.position.set(0,1.36,.06); g.add(star);
+  } else if(key==='pryg'){ // rabbit
+    blob(0,.58,0,.4,.42,.4,0xfff2e4);
+    blob(0,1.1,.08,.34,.33,.33,0xfff6ec);
+    for(const s of[-1,1]){
+      const ear=blob(s*.15,1.68,-.02,.09,.36,.08,0xfff2e4); ear.rotation.z=s*.16;
+      const inn=blob(s*.15,1.68,.055,.045,.27,.03,0xffb8cc); inn.rotation.z=s*.16;
+    }
+    eyes(1.16,.4,.15,.038);
+    const nose=blob(0,1.06,.42,.045,.035,.035,0xff9bb6);
+    cheek(.23,1.02,.36);
+    for(const s of[-1,1]){blob(s*.36,.58,.14,.09,.2,.09,0xfff2e4); blob(s*.24,.1,.14,.16,.1,.24,0xead6c2);}
+    blob(0,.52,-.42,.15,.15,.15,0xffffff);
+    // little carrot badge
+    const c=new THREE.Mesh(new THREE.ConeGeometry(.045,.15,8),M(0xff9a3c)); c.position.set(.36,.75,.24); c.rotation.z=-.5; g.add(c);
+  } else if(key==='romashka'){ // owl
+    blob(0,.68,0,.4,.48,.36,0xe6cfa8);
+    blob(0,.64,.28,.27,.34,.16,0xfff1d8);
+    blob(0,1.22,.06,.36,.32,.32,0xe6cfa8);
+    for(const s of[-1,1]){
+      const tuft=blob(s*.26,1.5,.02,.08,.18,.08,0xd6b98c); tuft.rotation.z=s*.35;
+      const disc=blob(s*.17,1.24,.3,.16,.16,.06,0xfff6e6);
+      const eye=new THREE.Mesh(new THREE.SphereGeometry(.085,12,10),new THREE.MeshBasicMaterial({color:0x4a3630})); eye.position.set(s*.17,1.24,.36); g.add(eye);
+      const hi=new THREE.Mesh(new THREE.SphereGeometry(.03,8,6),new THREE.MeshBasicMaterial({color:0xffffff})); hi.position.set(s*.17-.03,1.27,.42); g.add(hi);
+    }
+    const beak=new THREE.Mesh(new THREE.ConeGeometry(.07,.14,8),M(0xffb84d)); beak.rotation.x=Math.PI/2; beak.position.set(0,1.12,.44); g.add(beak);
+    // wings
+    for(const s of[-1,1]){const w=blob(s*.42,.7,.02,.1,.26,.16,0xd6b98c); w.rotation.z=s*.2;}
+    // little spectacles
+    for(const s of[-1,1]){const r=new THREE.Mesh(new THREE.TorusGeometry(.1,.014,6,16),M(0xb08a62)); r.position.set(s*.17,1.24,.4); g.add(r);}
+    for(const s of[-1,1])blob(s*.14,.08,.08,.1,.06,.14,0xffc84d);
+    // book
+    const bk=new THREE.Mesh(new THREE.BoxGeometry(.24,.03,.32),M(0x9bb8e8)); bk.position.set(.42,.56,.24); bk.rotation.y=.4; g.add(bk);
+  } else if(key==='ulya'){ // squirrel
+    blob(0,.58,0,.34,.38,.34,0xf2ab72);
+    blob(0,.54,.24,.22,.28,.16,0xffe6c8);
+    blob(0,1.02,.08,.32,.3,.3,0xf2ab72);
+    for(const s of[-1,1]){
+      const ear=blob(s*.22,1.28,.02,.08,.16,.07,0xe8995e); ear.rotation.z=s*.25;
+      const inn=blob(s*.22,1.28,.08,.04,.09,.03,0xffd0b0);
+    }
+    eyes(1.08,.38,.14,.038);
+    const nose=blob(0,.98,.4,.04,.03,.03,0xb86a4c);
+    cheek(.22,.94,.34,0xffb8a8);
+    blob(0,.06,.1,.13,.07,.18,0xe8995e);
+    for(const s of[-1,1])blob(s*.16,.07,.12,.11,.07,.17,0xe8995e);
+    // big fluffy tail curling up behind
+    const tail1=blob(.05,.7,-.42,.26,.36,.22,0xe8995e); tail1.rotation.x=-.35;
+    blob(.02,1.18,-.5,.2,.22,.18,0xf6b888);
+    // paintbrush
+    const br=new THREE.Mesh(new THREE.CylinderGeometry(.022,.028,.5,6),M(0xc9a27a)); br.position.set(.4,.52,.28); br.rotation.z=-.5; g.add(br);
+    const tip=blob(.54,.72,.32,.07,.09,.05,0xff9db8); tip.rotation.z=-.5;
+    // paint palette
+    const pal=new THREE.Mesh(new THREE.CylinderGeometry(.16,.16,.025,14,1,false,0,Math.PI*1.7),M(0xfff2de)); pal.position.set(-.36,.52,.24); pal.rotation.x=Math.PI/2; pal.rotation.z=.5; g.add(pal);
+    [[PAL.pink,-.4,.56], [PAL.yellow,-.33,.58], [0xa8e2cf,-.37,.49]].forEach(([c,x,y])=>{const d=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),M(c,{rough:.6})); d.position.set(x,y,.28); g.add(d);});
+  }
+  g.traverse(o=>{ if(o.isMesh && !o.material?.isMeshBasicMaterial){ o.castShadow=true; o.receiveShadow=true; } });
+  return g;
+}
+
 function buildWheel(){
   const g=new THREE.Group();
   // stand
   const legMat=M(PAL.woodDark,{rough:.85});
   for(const s of[-1,1]){
     const leg=shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.06,1.05,6,10),legMat));
-    leg.position.set(s*.5,.82,0); leg.rotation.z=s*.32; g.add(leg);
+    leg.position.set(s*.5,.66,0); leg.rotation.z=s*.32; g.add(leg);
   }
   // wheel: torus + spokes + rungs
   const wheel=new THREE.Group();
@@ -177,20 +406,20 @@ function buildWheel(){
 }
 
 function buildBed(){
+  // base at local y = 0; mattress top = local y .5
   const g=new THREE.Group();
   const bbase=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.06,.16,1.56),M(0xb79adf,{rough:.95})));
-  bbase.position.y=.28; g.add(bbase);
+  bbase.position.y=.08; g.add(bbase);
   const frame=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.0,.3,1.5),M(PAL.lav,{rough:.9})));
-  frame.position.y=.42; g.add(frame);
+  frame.position.y=.22; g.add(frame);
   const mattress=shadow(new THREE.Mesh(new THREE.BoxGeometry(.88,.16,1.38),M(PAL.milk,{rough:1})));
-  mattress.position.y=.62; g.add(mattress);
+  mattress.position.y=.42; g.add(mattress);
   const blanket=new THREE.Mesh(new THREE.BoxGeometry(.9,.14,.9),M(PAL.pink,{rough:1}));
-  blanket.position.set(0,.68,-.2); g.add(blanket);
+  blanket.position.set(0,.48,-.2); g.add(blanket);
   const pillow=shadow(new THREE.Mesh(new THREE.SphereGeometry(.22,16,12),M(PAL.yellow,{rough:1})));
-  pillow.scale.set(1.5,.5,1); pillow.position.set(0,.74,.45); g.add(pillow);
-  // headboard arch
+  pillow.scale.set(1.5,.5,1); pillow.position.set(0,.54,.45); g.add(pillow);
   const hb=new THREE.Mesh(new THREE.CylinderGeometry(.3,.3,.9,14,1,false,0,Math.PI),M(PAL.lav,{rough:.9}));
-  hb.rotation.set(0,Math.PI/2,0); hb.position.set(0,.75,.78); g.add(hb);
+  hb.rotation.set(0,Math.PI/2,0); hb.position.set(0,.55,.78); g.add(hb);
   return g;
 }
 
@@ -299,11 +528,11 @@ function buildLantern(){
 
 function buildStringLights(){
   const g=new THREE.Group();
-  // two short garlands between the lamp posts — cozy, not a wire across the scene
-  const anchors=[[-1.6,2.3,-3.0],[.1,1.9,-4.1],[1.7,2.3,-2.9]];
+  // soft garlands over the party table
+  const anchors=[[TABLE.x-1.75,2.15,TABLE.z+.55],[TABLE.x,1.75,TABLE.z-.85],[TABLE.x+1.75,2.15,TABLE.z+.55]];
   // wooden posts holding the garland above the birthday table
-  for(const[x,z]of[[-1.6,-3.0],[1.7,-2.9]]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,2.35,8),M(0xb97f4a,{rough:.9}));
-    pole.position.set(x,1.62,z);pole.castShadow=true;g.add(pole);}
+  for(const[x,z]of[[TABLE.x-1.75,TABLE.z+.55],[TABLE.x+1.75,TABLE.z+.55]]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,2.35,8),M(0xb97f4a,{rough:.9}));
+    pole.position.set(x,GROUND_Y+1.17,z);pole.castShadow=true;g.add(pole);}
   for(let s=0;s<2;s++){
     const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(...anchors[s]),
       new THREE.Vector3((anchors[s][0]+anchors[s+1][0])/2,1.62,(anchors[s][2]+anchors[s+1][2])/2),
@@ -325,7 +554,7 @@ function buildFence(){
   const g=new THREE.Group();
   const picketMat=M(0xfffbf4,{rough:.82});
   const railMat=M(0xfff1e2,{rough:.88});
-  const R=6.2, a0=Math.PI*.56, a1=Math.PI*1.63, n=30;
+  const R=ISLAND_R-.35, a0=Math.PI*.56, a1=Math.PI*1.63, n=34;
   const picketGeo=new THREE.BoxGeometry(.115,.5,.05);
   const tipGeo=new THREE.ConeGeometry(.074,.14,4);
   for(let i=0;i<=n;i++){
@@ -335,14 +564,14 @@ function buildFence(){
     const body=shadow(new THREE.Mesh(picketGeo,picketMat));
     body.scale.y=h; body.position.y=.25*h; p.add(body);
     const tip=new THREE.Mesh(tipGeo,picketMat); tip.rotation.y=Math.PI/4; tip.position.y=.5*h+.065; p.add(tip);
-    p.position.set(Math.cos(a)*R,.515,Math.sin(a)*R);
+    p.position.set(Math.cos(a)*R,GROUND_Y+.015,Math.sin(a)*R);
     p.rotation.y=Math.PI/2-a;
     g.add(p);
   }
   for(const yy of [.70,.88]){
-    const geo=new THREE.TorusGeometry(R-.055,.032,6,72,a1-a0);
+    const geo=new THREE.TorusGeometry(R-.055,.032,6,96,a1-a0);
     geo.rotateX(Math.PI/2); geo.rotateY(-a0);
-    const rail=shadow(new THREE.Mesh(geo,railMat)); rail.position.y=yy; g.add(rail);
+    const rail=shadow(new THREE.Mesh(geo,railMat)); rail.position.y=GROUND_Y+(yy-.515); g.add(rail);
   }
   return g;
 }
@@ -422,7 +651,7 @@ export class EmojiRain{
 }
 
 // ---------- garden (6 beds in 3x2) ----------
-export const GARDEN_POS = { x: -1.0, y: 0.5, z: 3.05 };
+export const GARDEN_POS = { x: GARDEN.x, y: GARDEN.y, z: GARDEN.z };
 
 export function buildGarden(){
   const g = new THREE.Group();
@@ -776,7 +1005,32 @@ function buildPond(){
     const leaf=new THREE.Mesh(new THREE.ConeGeometry(.028,.42,5),M(0x8acb84,{rough:.95}));
     leaf.position.set(cx+.07,ch*.42,cz-.02); leaf.rotation.z=-.28; g.add(leaf);
   }
-  g.userData={waterMat};
+  // cute arched wooden bridge across the pond
+  const bridge=new THREE.Group(); bridge.rotation.y=.55;
+  const plankMat=M(0xe7c08c,{rough:.9}), plankMat2=M(0xdcb27c,{rough:.9});
+  const N=11;
+  for(let i=0;i<N;i++){
+    const t=i/(N-1), x=(t-.5)*2.95;
+    const arch=Math.cos((t-.5)*Math.PI)*.22;
+    const plank=shadow(new THREE.Mesh(new THREE.BoxGeometry(.26,.07,.82),i%2?plankMat:plankMat2));
+    plank.position.set(x,.1+arch,0); plank.rotation.z=Math.sin((t-.5)*Math.PI)*.28; bridge.add(plank);
+  }
+  // side rails with posts
+  for(const s of[-1,1]){
+    for(let i=0;i<5;i++){
+      const t=i/4, x=(t-.5)*2.9, arch=Math.cos((t-.5)*Math.PI)*.22;
+      const post=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.035,.04,.48,7),M(PAL.woodDark,{rough:.9})));
+      post.position.set(x,.32+arch,s*.4); bridge.add(post);
+      const knob=new THREE.Mesh(new THREE.SphereGeometry(.06,10,8),M(0xffe9a8,{rough:.6})); knob.position.set(x,.58+arch,s*.4); bridge.add(knob);
+    }
+    for(let i=0;i<4;i++){
+      const t=(i+.5)/4, x=(t-.5)*2.9, arch=Math.cos((t-.5)*Math.PI)*.22;
+      const rail=shadow(new THREE.Mesh(new THREE.BoxGeometry(.78,.045,.055),M(PAL.woodDark,{rough:.9})));
+      rail.position.set(x,.46+arch,s*.4); rail.rotation.z=Math.sin((t-.5)*Math.PI)*.28; bridge.add(rail);
+    }
+  }
+  g.add(bridge);
+  g.userData={waterMat,bridge};
   return g;
 }
 
@@ -904,79 +1158,130 @@ export class SeasonDrift {
 
 // ---------- assemble world ----------
 export function buildWorld(scene){
-  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null};
+  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],winGlows:[]};
   scene.add(buildGround());
-  const house=buildHouse();house.position.set(-2.6,-.35,-1.8);scene.add(house);W.house=house;
-  const tree=buildTree();tree.position.set(3.9,.5,-2.6);scene.add(tree);
-  const tree2=buildTree();tree2.scale.setScalar(.75);tree2.position.set(-4.6,.5,1.6);scene.add(tree2);
-  W.wheel=buildWheel();W.wheel.position.set(3.4,.5,.9);W.wheel.rotation.y=-.5;scene.add(W.wheel);
-  const bed=buildBed();bed.position.set(-4.3,.26,-.1);bed.rotation.y=.9;scene.add(bed);
+
+  // ---- houses (classic + strawberry, switchable) ----
+  W.houseClassic=buildHouse();
+  W.houseClassic.position.set(HOUSE.x,GROUND_Y,HOUSE.z); W.houseClassic.rotation.y=HOUSE.rot;
+  scene.add(W.houseClassic);
+  W.houseStrawberry=buildStrawberryHouse();
+  W.houseStrawberry.position.set(HOUSE.x,GROUND_Y,HOUSE.z); W.houseStrawberry.rotation.y=HOUSE.rot; W.houseStrawberry.visible=false;
+  scene.add(W.houseStrawberry);
+  W.house=W.houseClassic; W.houses={classic:W.houseClassic,strawberry:W.houseStrawberry};
+  W.winGlows=[W.houseClassic.userData.winGlow,W.houseStrawberry.userData.winGlow];
+
+  // ---- trees around the meadow ----
+  for(const t of TREES){
+    const tr=buildTree(t.variant); tr.position.set(t.x,GROUND_Y,t.z); tr.scale.setScalar(t.scale); tr.rotation.y=t.id.length*1.3; scene.add(tr);
+  }
+
+  // ---- zones ----
+  W.wheel=buildWheel();W.wheel.position.set(WHEEL.x,GROUND_Y,WHEEL.z);W.wheel.rotation.y=WHEEL.rot;scene.add(W.wheel);
+  W.bed=buildBed();W.bed.position.set(BED.x,GROUND_Y,BED.z);W.bed.rotation.y=BED.rot;scene.add(W.bed);
   W.lights=buildStringLights();scene.add(W.lights);
   scene.add(buildFence());
 
   // soft contact shadows under the bigger props (lilac blobs, AC-style grounding)
-  const groundBlob=(x,z,w,d,op=.3,rot=0)=>{const b=makeBlobShadow(w,d,op);b.position.set(x,.507,z);b.rotation.z=rot;scene.add(b);W.blobs.push(b);return b;};
-  groundBlob(-2.6,-1.8,4.1,4.1,.34);
-  groundBlob(3.9,-2.6,2.1,2.1,.3);
-  groundBlob(-4.6,1.6,1.9,1.9,.26);
-  groundBlob(3.4,.9,2.0,1.35,.3,-.5);
-  groundBlob(-4.3,-.1,2.0,2.25,.26,.9);
-  groundBlob(0,-3.1,3.0,3.0,.28);
-  groundBlob(2.55,2.55,1.7,1.55,.26);
+  const blobY=(x,z)=>groundHeightAtSafe(x,z)+.008;
+  const groundBlob=(x,z,w,d,op=.3,rot=0)=>{const b=makeBlobShadow(w,d,op);b.position.set(x,blobY(x,z),z);b.rotation.z=rot;scene.add(b);W.blobs.push(b);return b;};
+  groundBlob(HOUSE.x,HOUSE.z,4.2,4.2,.34);
+  for(const t of TREES) groundBlob(t.x,t.z,2.0*t.scale,2.0*t.scale,.26);
+  groundBlob(WHEEL.x,WHEEL.z,2.1,1.5,.3,WHEEL.rot);
+  groundBlob(BED.x,BED.z,2.2,2.5,.26,BED.rot);
+  groundBlob(TABLE.x,TABLE.z,3.0,3.0,.28);
+  groundBlob(GIFTS.x,GIFTS.z,1.7,1.5,.26);
+  groundBlob(MAILBOX.x,MAILBOX.z,.95,.8,.3);
+  groundBlob(GARDEN.x,GARDEN.z,3.7,2.8,.24);
 
-  // garden
-  W.garden=buildGarden();scene.add(W.garden);
+  // garden (keeps its own 3×2 beds)
+  W.garden=buildGarden(); W.garden.position.set(GARDEN.x,GROUND_Y,GARDEN.z); scene.add(W.garden);
 
-  // pond on the right meadow + sky clouds + ground dressing + rain puddles
-  W.pond=buildPond();W.pond.position.set(4.0,.5,-1.05);scene.add(W.pond);
+  // pond + bridge on the right meadow + sky clouds + ground dressing + rain puddles
+  W.pond=buildPond();W.pond.position.set(POND.x,GROUND_Y,POND.z);W.pond.scale.setScalar(1.45);scene.add(W.pond);
   W.clouds=buildClouds(scene);
   W.drift=new SeasonDrift(scene);
-  scene.add(buildGroundDeco());
   W.puddles=buildPuddles(scene);
-  groundBlob(4.0,-1.05,3.3,2.5,.2);
 
-  // mailbox near the house path (slightly bigger & clearer)
-  W.mailbox=buildMailbox();W.mailbox.position.set(2.52,.5,.28);W.mailbox.rotation.y=-.72;W.mailbox.scale.setScalar(1.15);scene.add(W.mailbox);
+  // mailbox by the rug
+  W.mailbox=buildMailbox();W.mailbox.position.set(MAILBOX.x,GROUND_Y,MAILBOX.z);W.mailbox.rotation.y=MAILBOX.rot;W.mailbox.scale.setScalar(1.15);scene.add(W.mailbox);
 
   // critters
   W.butterflies=buildButterflies(scene);
   W.fireflies=buildFireflies(scene);
   W._night=0;
 
-  // flowers scattered
-  for(let i=0;i<34;i++){const a=Math.random()*6.28,r=3+Math.random()*2.95;const x=Math.cos(a)*r,z=Math.sin(a)*r;
-    if((Math.abs(x+1.0)<2.0&&Math.abs(z-3.05)<1.45)||Math.hypot(x-4.0,z+1.05)<1.75||Math.hypot(x,z+3.1)<1.5||Math.hypot(x-3.4,z-.9)<1.0||Math.hypot(x-2.55,z-2.55)<.9||Math.hypot(x-2.52,z-.28)<.65)continue;
-    const f=buildFlower([PAL.pink,PAL.yellow,PAL.lav,PAL.mint][i%4]);
-    f.position.set(x,.5,z);f.scale.setScalar(.7+Math.random()*.6);
-    scene.add(f);W.flowers.push(f);}
+  // flowers + tufts + mushrooms from the deterministic layout dressing
+  const deco=generateDecor();
+  const flCols=[PAL.pink,PAL.yellow,PAL.lav,PAL.mint,0xffc3d6];
+  deco.flowers.forEach((f,i)=>{
+    const fl=buildFlower(flCols[f.color%flCols.length]);
+    fl.position.set(f.x,groundHeightAtSafe(f.x,f.z),f.z); fl.rotation.y=f.rot; fl.scale.setScalar(f.scale); fl.userData.sway=f.sway;
+    scene.add(fl); W.flowers.push(fl);
+  });
+  const tuftMat=M(0x86cc7d,{rough:1}), tuftMat2=M(0x9adc8c,{rough:1});
+  for(const t of deco.tufts){
+    for(let k=0;k<t.n;k++){
+      const blade=new THREE.Mesh(new THREE.ConeGeometry(.035,.16+.03*k,5),t.tone%2?tuftMat:tuftMat2);
+      blade.position.set(t.x+(k-(t.n-1)/2)*.06,groundHeightAtSafe(t.x,t.z)+.075,t.z+((k*3)%2)*.03); blade.rotation.z=((k%3)-1)*.22; scene.add(blade);
+    }
+  }
+  const capCols=[0xff9db8,0xf7a8a0,0xffb3c6];
+  deco.mushrooms.forEach((m,i)=>{
+    const mg=new THREE.Group();
+    const stem=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,.16,10),M(0xfff2e2,{rough:.9}))); stem.position.y=.08; mg.add(stem);
+    const cap=shadow(new THREE.Mesh(new THREE.SphereGeometry(.115,14,10,0,Math.PI*2,0,Math.PI*.55),M(capCols[i%3],{rough:.7}))); cap.position.y=.15; cap.scale.y=.85; mg.add(cap);
+    for(const [dx,dz] of [[.04,.06],[-.05,.03],[.01,-.06]]){const d=new THREE.Mesh(new THREE.SphereGeometry(.018,6,5),M(0xfffaf2,{rough:.8}));d.position.set(dx,.222,dz);mg.add(d);}
+    mg.position.set(m.x,groundHeightAtSafe(m.x,m.z),m.z); mg.scale.setScalar(m.scale); scene.add(mg);
+  });
 
-  // lanterns
-  for(const[x,z]of[[1.9,-2.6],[4.2,-1.4],[-1.8,3.4],[-3.6,2.6]]){const l=buildLantern();l.position.set(x,.5,z);scene.add(l);W.lanterns.push(l);}
+  // lanterns (built-in)
+  for(const p of LANTERNS){
+    const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=p.x*.7+p.z*.3; scene.add(l); W.lanterns.push(l);
+  }
+  // extra lanterns / flowerbeds bought in the decor panel (revealed by syncWorld)
+  DECOR_LANTERNS.forEach((p,i)=>{
+    const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=i*1.3; l.visible=false; scene.add(l); W.decorLanterns.push(l);
+  });
+  DECOR_FLOWERBEDS.forEach((p,i)=>{
+    const fb=buildFlowerbed(); fb.position.set(p.x,GROUND_Y,p.z); fb.rotation.y=i*.8; fb.visible=false; scene.add(fb); W.decorFlowerbeds.push(fb);
+  });
 
-  // gifts cluster near table
+  // meadow friends (hidden until met in the story)
+  for(const [name,spot] of Object.entries(FRIEND_SPOTS)){
+    const f=buildFriend(name);
+    f.position.set(spot.x,spot.y,spot.z); f.rotation.y=spot.rot; f.visible=false;
+    f.userData.baseY=spot.y; f.userData.ph=name.length*1.7; f.userData.name=name;
+    scene.add(f); W.friends[name]=f;
+  }
+
+  // gifts cluster near the table
   W.gifts=[];
   const gc=[[PAL.lav,PAL.pink],[PAL.mint,PAL.yellow],[PAL.yellow,PAL.pinkDeep],[PAL.pink,PAL.milk]];
   for(let i=0;i<4;i++){const g=buildGift(gc[i][0],gc[i][1]);
-    g.position.set(2.6+ (i%2)*.5 - .2,.5,2.3+Math.floor(i/2)*.5);g.rotation.y=Math.random();scene.add(g);W.gifts.push(g);}
+    g.position.set(GIFTS.x+(i%2)*.52-.25,GROUND_Y,GIFTS.z+Math.floor(i/2)*.5-.2);g.rotation.y=i*1.4;scene.add(g);W.gifts.push(g);}
 
   // table + cake (cake hidden until celebration)
-  const table=buildTable();table.position.set(0,.5,-3.1);scene.add(table);
+  const table=buildTable();table.position.set(TABLE.x,GROUND_Y,TABLE.z);scene.add(table);
   W.table=table;
-  W.cake=buildCake();W.cake.position.set(0,1.2,-3.1);W.cake.scale.setScalar(.0001);W.cake.visible=false;scene.add(W.cake);
+  W.cake=buildCake();W.cake.position.set(TABLE.x,CAKE_Y,TABLE.z);W.cake.scale.setScalar(.0001);W.cake.visible=false;scene.add(W.cake);
 
   // balloons cluster (appear during celebration)
   W.balloonCluster=new THREE.Group();
   for(let i=0;i<7;i++){const b=buildBalloon([PAL.pink,PAL.lav,PAL.mint,PAL.yellow,0xffd9c0][i%5]);
-    b.position.set(1.2+(Math.random()-.5)*1.4,.6,-3.4+(Math.random()-.5)*1.2);b.scale.setScalar(.0001);
-    b.userData.baseY=.6;
+    const bx=TABLE.x+(Math.random()-.5)*2.6, bz=TABLE.z+(Math.random()-.5)*1.9+.4;
+    b.position.set(bx,GROUND_Y+.1,bz);b.scale.setScalar(.0001);
+    b.userData.baseY=GROUND_Y+.1;
     W.balloonCluster.add(b);W.balloons.push(b);}
   scene.add(W.balloonCluster);
 
-  // smoke puffs for chimney (simple sprites pool)
+  // smoke puffs for chimney (local chimney → world)
+  const chx=HOUSE.x+(.5*Math.cos(HOUSE.rot)+(-.42)*Math.sin(HOUSE.rot));
+  const chz=HOUSE.z+(-.5*Math.sin(HOUSE.rot)+(-.42)*Math.cos(HOUSE.rot));
   const smokeTex=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
     const g=x.createRadialGradient(32,32,4,32,32,30);g.addColorStop(0,'rgba(255,255,255,.8)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c);})();
   W.smoke=[];for(let i=0;i<8;i++){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:smokeTex,transparent:true,depthWrite:false,opacity:0}));
-    s.position.set(-2.05,3.15,-2.2);s.userData={t:i/8};W.smoke.push(s);scene.add(s);}
+    s.position.set(chx,GROUND_Y+2.3,chz);s.userData={t:i/8,x:chx,z:chz};W.smoke.push(s);scene.add(s);}
 
   return W;
 }
@@ -984,9 +1289,17 @@ export function buildWorld(scene){
 export function updateWorld(W,time,dt){
   const nf=W._night||0;
   for(const f of W.flowers)f.rotation.z=Math.sin(time*1.6+f.userData.sway)*.09;
-  for(const l of W.lanterns){const k=.75+Math.sin(time*3+l.userData.ph)*.25;
+  for(const l of [...W.lanterns, ...(W.decorLanterns||[])]){
+    if(!l.visible)continue;
+    const k=.75+Math.sin(time*3+l.userData.ph)*.25;
     l.userData.light.intensity=(.72+nf*.95)*k;
     if(l.userData.halo)l.userData.halo.material.opacity=(.10+nf*.52)*k;}
+  if(W.friends)for(const f of Object.values(W.friends)){
+    if(!f.visible)continue;
+    const base=f.userData.baseY||GROUND_Y;
+    f.position.y=base+Math.sin(time*1.7+f.userData.ph)*.022;
+    f.rotation.z=Math.sin(time*1.3+f.userData.ph)*.012;
+  }
   if(W.lights){
     for(const b of W.lights.userData.bulbs)b.m.color.offsetHSL(0,0,Math.sin(time*4+b.ph)*.02);
     for(const h of (W.lights.userData.glows||[]))h.material.opacity=(.07+nf*.36)*(.82+.18*Math.sin(time*3.2+(h.position.x+1)*2));
@@ -1006,9 +1319,9 @@ export function updateWorld(W,time,dt){
   if(W.drift)W.drift.update(dt,time);
   // rain puddles fade in on wet days
   if(W.puddles)for(const p of W.puddles){const target=(W._rainy?1:0)*.42;p.material.opacity+=(target-p.material.opacity)*Math.min(1,dt*1.8);p.visible=p.material.opacity>.01;}
-  // chimney smoke loop
+  // chimney smoke loop (follows the chimney of the active house)
   for(const s of W.smoke){const u=s.userData;u.t+=dt*.22;if(u.t>1)u.t-=1;
-    const k=u.t;s.position.y=3.15+k*1.4+Math.sin(k*8)*.06;s.position.x=-2.05+Math.sin(k*5)*.18;s.position.z=-2.2+Math.cos(k*4)*.12;
+    const k=u.t;s.position.y=GROUND_Y+2.65+k*1.4+Math.sin(k*8)*.06;s.position.x=u.x+Math.sin(k*5)*.18;s.position.z=u.z+Math.cos(k*4)*.12;
     s.scale.setScalar(.25+k*.7);s.material.opacity=Math.max(0,(1-k)*.5)*k*4*(k<.25?k*4:1);}
   // garden plants sway
   if(W.garden){for(const p of W.garden.userData.plots){const plant=p.plant.children[0];

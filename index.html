@@ -60,6 +60,9 @@
 <!-- ===== Toast line (center-top announcements) ===== -->
 <div id="toast" class="toast hidden"></div>
 
+<!-- ===== Visual-novel dialogue overlay ===== -->
+<div id="vn" class="vn hidden" aria-live="polite"></div>
+
 <!-- ===== HUD ===== -->
 <div id="hud" class="hidden">
   <div class="hud-left pop-ui">
@@ -80,6 +83,7 @@
     </div>
     <div id="moodlets" class="moodlets"></div>
     <div class="hud-meta">
+      <span id="tb-clock" title="Игровое время">🕗 08:00</span>
       <span id="tb-date">—</span>
       <span id="tb-weather" title="Погода">☀️</span>
       <span id="tb-streak" title="Дней подряд">🔥 0</span>
@@ -97,7 +101,7 @@
 
   <div class="hud-right pop-ui">
     <button id="achieve-btn" class="icon-btn" title="Достижения">🏅<span id="ach-badge" class="ach-badge hidden"></span></button>
-    <button id="daynight-btn" class="icon-btn" title="Сменить день/ночь">🌙</button>
+    <button id="sleep-btn" class="icon-btn" title="Спать до утра">💤</button>
     <button id="sound-btn" class="icon-btn" title="Звук вкл/выкл">🔊</button>
     <button id="menu-btn" class="icon-btn" title="Меню">⋯</button>
   </div>
@@ -126,20 +130,95 @@
 
 <!-- ===== Menu ===== -->
 <div id="menu" class="modal hidden">
-  <div class="modal-card pop-in">
+  <div class="modal-card menu-card pop-in">
     <button class="modal-close" data-close="menu" aria-label="Закрыть">✕</button>
     <div class="modal-title">Меню</div>
-    <div class="modal-sub">Чем займёмся?</div>
+    <div class="modal-sub"><span id="menu-clock">День 1 · 08:00</span> · чем займёмся?</div>
+    <div id="menu-story-note" class="menu-story-note"></div>
     <div id="menu-quest" class="quest-banner"></div>
     <div class="menu-grid">
       <button class="menu-tile" data-menu="garden"><span class="mi">🌱</span><b>Садик</b><small id="menu-garden-note">грядки и урожай</small></button>
+      <button class="menu-tile" data-menu="kitchen"><span class="mi">🍳</span><b>Кухня</b><small id="menu-kitchen-note">приготовить вкусное</small></button>
+      <button class="menu-tile" data-menu="gather"><span class="mi">🧺</span><b>Собрать</b><small id="menu-gather-note">дары полянки</small></button>
+      <button class="menu-tile" data-menu="fish"><span class="mi">🎣</span><b>Рыбалка</b><small id="menu-fish-note">пруд и поплавок</small></button>
       <button class="menu-tile" data-menu="shop"><span class="mi">🛒</span><b>Магазин</b><small>семена и лакомства</small></button>
       <button class="menu-tile" data-menu="bag"><span class="mi">🎒</span><b>Сумочка</b><small id="menu-bag-note">что у нас есть</small></button>
+      <button class="menu-tile" data-menu="house"><span class="mi">🏡</span><b>Домик</b><small id="menu-house-note">выбрать дом</small></button>
+      <button class="menu-tile" data-menu="decor"><span class="mi">🎀</span><b>Украсить</b><small id="menu-decor-note">фонарики и клумбы</small></button>
+      <button class="menu-tile" data-menu="album"><span class="mi">📷</span><b>Фотоальбом</b><small id="menu-album-note">наши снимки</small></button>
       <button class="menu-tile" data-menu="journal"><span class="mi">📖</span><b>Дневничок</b><small>наша история</small></button>
       <button class="menu-tile" data-menu="stargame"><span class="mi">🌟</span><b>Звёздный дождь</b><small>мини-игра</small></button>
       <button class="menu-tile" data-menu="party"><span class="mi">🎂</span><b>Праздник</b><small>устроить просто так</small></button>
+      <button class="menu-tile" data-menu="sleep"><span class="mi">💤</span><b>Спать</b><small id="menu-sleep-note">закончить день</small></button>
       <button class="menu-tile" data-menu="settings"><span class="mi">⚙️</span><b>Настройки</b><small>имя, дата, сброс</small></button>
     </div>
+  </div>
+</div>
+
+<!-- ===== Kitchen (cooking) ===== -->
+<div id="kitchen-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="kitchen-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🍳 Кухня Хэмми</div>
+    <div class="modal-sub" id="kitchen-note"></div>
+    <div id="kitchen-list" class="item-list"></div>
+  </div>
+</div>
+
+<!-- ===== Gather (meadow gifts) ===== -->
+<div id="gather-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="gather-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🧺 Дары полянки</div>
+    <div class="modal-sub" id="gather-note"></div>
+    <div id="gather-list" class="item-list"></div>
+  </div>
+</div>
+
+<!-- ===== Fishing mini-game ===== -->
+<div id="fish-panel" class="modal hidden">
+  <div class="modal-card modal-small pop-in">
+    <button class="modal-close" data-close="fish-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🎣 Рыбалка на пруду</div>
+    <div class="modal-sub" id="fish-stat">Поймано рыбок: 0</div>
+    <div id="fish-lane" class="fish-lane">
+      <div class="fish-track">
+        <div id="fish-zone" class="fish-zone"></div>
+        <div id="fish-indicator" class="fish-indicator">🎣</div>
+      </div>
+    </div>
+    <div id="fish-result" class="fish-result"></div>
+    <div class="modal-actions"><button id="fish-btn" class="btn-primary">🎣 Подсечь!</button></div>
+  </div>
+</div>
+
+<!-- ===== House picker ===== -->
+<div id="house-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="house-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🏡 Домик Хэмми</div>
+    <div class="modal-sub" id="house-note"></div>
+    <div id="house-list" class="house-list"></div>
+  </div>
+</div>
+
+<!-- ===== Decor shop ===== -->
+<div id="decor-panel" class="modal hidden">
+  <div class="modal-card modal-small pop-in">
+    <button class="modal-close" data-close="decor-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🎀 Украсить полянку</div>
+    <div class="modal-sub" id="decor-note"></div>
+    <div id="decor-list" class="item-list"></div>
+  </div>
+</div>
+
+<!-- ===== Photo album ===== -->
+<div id="album-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="album-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">📷 Фотоальбом</div>
+    <div class="modal-sub" id="album-note"></div>
+    <div id="album-list" class="album-grid"></div>
   </div>
 </div>
 

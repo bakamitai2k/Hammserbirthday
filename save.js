@@ -4,20 +4,25 @@ import { SAVE_VERSION, START_INV, START_COINS, PLOT_COUNT, QUEST_POOL, ITEMS, CR
 import { toDayKey, dayIndexOf, clampBirthday, daysUntilBirthday } from './dates.js';
 import { clamp, rand01 } from './util.js';
 import { emptyPlots, applyRain, growthInfo } from './farm.js';
+import { createClock, START_MIN } from './clock.js';
 
-export const SAVE_KEY = 'hammy-birthday-world-v3';
+export const SAVE_KEY = 'hammy-birthday-world-v4';
+export const LEGACY_KEYS = ['hammy-birthday-world-v3'];
 
-export function createState({ name = 'Друг', birthday = { month: 12, day: 16 }, now = new Date() } = {}) {
-  const ts = now.getTime(), key = toDayKey(now);
+export function createState({ name = 'Друг', birthday = { month: 12, day: 16 }, now = new Date(), baseDate = null } = {}) {
+  const ts = now.getTime(), key = baseDate || toDayKey(now);
   return {
     v: SAVE_VERSION,
     name,
     birthday: clampBirthday(birthday),
     createdAt: ts,
     lastSeen: ts,
+    baseDate: key,
+    clock: createClock(),
     firstPlayedDay: key,
     lastVisitDay: null,
     celebratedOn: null,
+    realBdayGreeted: null,
     stats: { love: 55, food: 60, mood: 70, clean: 75 },
     coins: START_COINS,
     inv: { ...START_INV },
@@ -25,6 +30,7 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     counters: {
       pet: 0, feed: 0, play: 0, gift: 0, clicks: 0, brush: 0, harvest: 0, planted: 0,
       watered: 0, stars: 0, quests: 0, photo: 0, letters: 0, coinsEarned: 0, visits: 0,
+      cook: 0, fish: 0, gather: 0, decor: 0, chapters: 0, sleeps: 0, storyDays: 0,
     },
     streak: 0,
     bestStreak: 0,
@@ -34,11 +40,17 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     flags: {},
     settings: { muted: false },
     journal: [],
+    story: { played: {}, met: {}, done: false, choices: {} },
+    house: 'classic',
+    houseOwned: { classic: true, strawberry: false },
+    decor: { lanterns: 0, flowerbeds: 0 },
+    gatherDay: null,
+    album: [],
   };
 }
 
 function mergeDefaults(state) {
-  const base = createState({ name: state.name || 'Друг', birthday: state.birthday, now: new Date(state.createdAt || Date.now()) });
+  const base = createState({ name: state.name || 'Друг', birthday: state.birthday, now: new Date(state.createdAt || Date.now()), baseDate: state.baseDate || null });
   const out = { ...base, ...state };
   out.stats = { ...base.stats, ...(state.stats || {}) };
   out.counters = { ...base.counters, ...(state.counters || {}) };
@@ -50,6 +62,16 @@ function mergeDefaults(state) {
   out.plots = Array.isArray(state.plots) ? state.plots.slice(0, PLOT_COUNT) : [];
   while (out.plots.length < PLOT_COUNT) out.plots.push(null);
   out.journal = Array.isArray(state.journal) ? state.journal : [];
+  // clock & story (v4 fields); migrating v3 saves starts a fresh game clock on day 1
+  const clk = state.clock && typeof state.clock === 'object' ? state.clock : null;
+  out.clock = { day: Math.max(1, Math.floor(Number(clk?.day) || 1)), mins: Number.isFinite(Number(clk?.mins)) ? ((Number(clk.mins) % 1440) + 1440) % 1440 : START_MIN };
+  if (!out.baseDate) out.baseDate = toDayKey(new Date(out.createdAt));
+  const st = state.story && typeof state.story === 'object' ? state.story : {};
+  out.story = { played: { ...(st.played || {}) }, met: { ...(st.met || {}) }, done: !!st.done, choices: { ...(st.choices || {}) } };
+  out.houseOwned = { classic: true, strawberry: false, ...(state.houseOwned || {}) };
+  out.house = out.houseOwned[state.house] ? state.house : 'classic';
+  out.decor = { lanterns: 0, flowerbeds: 0, ...(state.decor || {}) };
+  out.album = Array.isArray(state.album) ? state.album.slice(-6) : [];
   out.v = SAVE_VERSION;
   return out;
 }
@@ -57,11 +79,20 @@ function mergeDefaults(state) {
 export function loadState(storage, now = new Date()) {
   try {
     if (!storage) return null;
-    const raw = storage.getItem(SAVE_KEY);
+    let raw = storage.getItem(SAVE_KEY), legacy = false;
+    if (!raw) {
+      for (const k of LEGACY_KEYS) { raw = storage.getItem(k); if (raw) { legacy = true; break; } }
+    }
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object' || !data.name) return null;
-    return mergeDefaults(data);
+    const out = mergeDefaults(data);
+    if (legacy) {
+      out.flags.migratedV3 = true;
+      out.baseDate = out.baseDate || toDayKey(now);
+      out.clock = { day: 1, mins: START_MIN };
+    }
+    return out;
   } catch (e) { return null; }
 }
 
@@ -144,7 +175,7 @@ export function questProgress(state, kind, itemId = null, amount = 1) {
   const q = state.quest;
   if (!q || q.done) return false;
   if (q.kind !== kind) return false;
-  if (kind === 'feed' && q.item !== itemId) return false;
+  if (kind === 'feed' && q.item && q.item !== itemId) return false;
   q.progress = Math.min(q.need, q.progress + amount);
   if (q.progress >= q.need) { q.done = true; return true; }
   return false;

@@ -13,8 +13,21 @@ import {
 } from './dates.js';
 import {
   CROPS, ITEMS, ACHIEVEMENTS, PLOT_COUNT, MOODLETS, SHOP_SEEDS, SHOP_TREATS, FOOD_IDS,
-  seedIdFor, levelFor, item,
+  seedIdFor, levelFor, item, COOK_RECIPES, GATHER_SPOTS, DECOR_SHOP, HOUSE_SHOP,
 } from './data.js';
+import {
+  advanceClock, advanceGameMinutes, sleepClock, clockHHMM, reachedMinute, gameDateFor, NIGHT_START, EVENING_MIN,
+  MIN_PER_SEC, DAY_START, EVENING_MIN as EVENING, isSleepTime, START_MIN,
+} from './clock.js';
+import {
+  HOME as LAYOUT_HOME, BED_SPOT as LAYOUT_BED, TABLE as LAYOUT_TABLE, CAKE_Y, GARDEN as LAYOUT_GARDEN,
+  groundHeightAt, WANDER_SPOTS,
+} from './layout.js';
+import {
+  CHAPTERS, FRIENDS, chapterForDay, isStoryDay, sceneFor, sceneKey, chapterQuest,
+  realBirthdayScene, sandboxScene, applyEffect, STORY_DAYS,
+} from './story.js';
+import { createVN } from './vn.js';
 import {
   growthInfo, plantCrop, waterPlot, waterAll, harvestPlot, countReady, isWateredOn,
   STAGE_LABEL, randomSeed,
@@ -60,19 +73,26 @@ if (PARAMS.has('reset') && STORAGE) clearState(STORAGE);
 // ---------- runtime state ----------
 const G = {
   phase: 'boot',                 // boot | intro | celebrate | free
-  state: null,
-  date: null, todayKey: '', todayIdx: 0, isBirthday: false, daysTo: 0,
-  weather: 'sunny', season: 'winter', dayT: 8, night: false,
-  actionLock: 0, busy: false, modal: null,
+  state: null, clock: null,
+  date: null, todayKey: '', todayIdx: 0, isBirthday: false, isRealBirthday: false,
+  realKey: '', gameIsBirthday: false, daysTo: 0,
+  weather: 'sunny', season: 'winter', dayT: 8, night: false, dark: false,
+  asleep: false, autosave: 0, decayAccMin: 0, realWatch: 2,
+  actionLock: 0, busy: false, modal: null, vnOpen: false, storyBusy: false,
   awayHours: 0, firstMeeting: false, visitInfo: null,
   becameNight: false, partyManual: false,
-  chatTimer: 22, hudTimer: 0, rolloverAt: 0, decayAcc: 0,
+  chatTimer: 22, hudTimer: 0,
   lastLevelIdx: 0, wizardPlot: -1, setQ: null,
   hasLetter: false, letterReward: null,
   sg: { running: false, score: 0, coins: 0, caught: 0, timeLeft: 20, spawnT: 0, stars: [], combo: 0, startedAt: 0 },
+  fish: { running: false, t: 0, dir: 1, zoneA: .38, zoneB: .62, tries: 0, timer: null },
+  lastStepDay: 0, pendingRealBday: false, showAllFriends: false,
 };
-const HOME = new THREE.Vector3(0, .16, .7);
-const BEDSPOT = new THREE.Vector3(-3.55, .16, -.05);
+const HOME = new THREE.Vector3(LAYOUT_HOME.x, LAYOUT_HOME.y, LAYOUT_HOME.z);
+const BEDSPOT = new THREE.Vector3(LAYOUT_BED.x, LAYOUT_BED.y, LAYOUT_BED.z);
+const TABLE = new THREE.Vector3(LAYOUT_TABLE.x, LAYOUT_TABLE.y, LAYOUT_TABLE.z);
+const houseGround = (x, z) => groundHeightAt(x, z);
+const cakeTop = () => new THREE.Vector3(TABLE.x, CAKE_Y + 1.25, TABLE.z);
 
 // ---------- speech bubble anchored to hamster head ----------
 let bubbleTimer = null, bubbleHideT = null;
@@ -154,7 +174,7 @@ scene.background = new THREE.Color(0xffe9f2);
 scene.fog = new THREE.Fog(0xffe9f2, 24, 48);
 
 const camera = new THREE.PerspectiveCamera(38, 1, .1, 100);
-const CAM = { base: new THREE.Vector3(5.7, 5.4, 5.95), look: new THREE.Vector3(0, 1.05, .15), zoom: 1, zoomTarget: 1, mouseX: 0, mouseY: 0 };
+const CAM = { base: new THREE.Vector3(8.8, 7.6, 9.1), look: new THREE.Vector3(0.1, 1.0, 0.5), zoom: 1, zoomTarget: 1, mouseX: 0, mouseY: 0 };
 camera.position.copy(CAM.base);
 
 // lights: warm sun + soft fill
@@ -185,7 +205,35 @@ const emojis = new EmojiRain(scene);
 const weatherFX = new WeatherFX(scene);
 // soft contact shadow under hammy (follows him over rug/grass)
 const hammyBlob = makeBlobShadow(1.6, 1.35, .38);
-hammyBlob.position.set(HOME.x, .585, HOME.z); scene.add(hammyBlob);
+hammyBlob.position.set(HOME.x, groundHeightAt(HOME.x, HOME.z) + .012, HOME.z); scene.add(hammyBlob);
+
+// ---------- visual-novel dialogue player ----------
+let activeSceneId = null;
+const vn = createVN($('#vn'), {
+  instant: NO_RENDER || PARAMS.has('instant') || PARAMS.has('fastvn'),
+  onChoice: choice => {
+    const s = G.state; if (!s) return;
+    const id = activeSceneId || vn.scene?.id;
+    if (id) s.story.choices[id] = choice.id;
+    const eff = choice.effect;
+    if (!eff) return;
+    const summary = applyEffect(s, eff);
+    const parts = [];
+    if (summary.coins) parts.push(`+${summary.coins} 🪙`);
+    if (summary.love) parts.push(`+${summary.love} 💗`);
+    if (summary.mood) parts.push(`+${summary.mood} 😊`);
+    for (const { id: iid, n } of summary.items) {
+      const it = ITEMS[iid];
+      parts.push(`${it?.ico || '🎁'} ${it?.name || iid}${n > 1 ? ' ×' + n : ''}`);
+    }
+    if (summary.house === 'strawberry') parts.push('🍓 клубничный домик!');
+    if (parts.length) toast('✨ ' + parts.join(' · '), 2800);
+    if (summary.house) { audio.bell(); }
+    if (summary.coins) audio.coin();
+    checkLevel(); checkAch();
+    syncWorld(); syncHUD(); saveNow();
+  },
+});
 
 // ---------- gradient sky dome + stars + moon ----------
 const skyMat = new THREE.ShaderMaterial({
@@ -280,7 +328,7 @@ function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   const portraitBoost = (h > w) ? 1.65 : 1;
-  CAM.base.set(5.7, 5.4, 5.95).multiplyScalar((w < 640 ? 1.32 : 1) * portraitBoost);
+  CAM.base.set(8.8, 7.6, 9.1).multiplyScalar((w < 640 ? 1.24 : 1) * portraitBoost);
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -325,29 +373,55 @@ function effectiveNow() {
     HOUR_OVERRIDE != null ? Math.round((HOUR_OVERRIDE % 1) * 60) : real.getMinutes(), 0, 0);
   return d;
 }
-function refreshCalendar(now) {
-  const d = DATE_OVERRIDE ? new Date(DATE_OVERRIDE.getTime()) : new Date(now.getTime());
-  d.setHours(now.getHours(), now.getMinutes(), 0, 0);
-  G.date = d;
-  G.todayKey = toDayKey(d);
-  G.todayIdx = dayIndexOf(d);
-  const bday = G.state ? G.state.birthday : CONFIG.defaultBirthday;
-  G.isBirthday = isBirthdayOn(d, bday);
-  G.daysTo = daysUntilBirthday(d, bday);
-  G.weather = weatherFor(d, G.isBirthday);
-  G.season = seasonOf(d);
+function refreshCalendar() {
+  const s = G.state;
+  const rn = effectiveNow();
+  G.realNow = rn; G.realKey = toDayKey(rn);
+  const bday = s ? s.birthday : CONFIG.defaultBirthday;
+  G.isRealBirthday = isBirthdayOn(rn, bday);
+  let gd;
+  if (s) {
+    const base = s.baseDate || toDayKey(new Date(s.createdAt || Date.now()));
+    gd = gameDateFor(s.clock, base);
+    G.clock = s.clock;
+    G.dayT = s.clock.mins / 60;
+  } else {
+    gd = new Date(rn.getTime());
+    G.clock = null;
+  }
+  G.date = gd;
+  G.todayKey = toDayKey(gd);
+  G.todayIdx = dayIndexOf(gd);
+  G.isBirthday = G.isRealBirthday;          // the real-life birthday is THE key celebration
+  G.gameIsBirthday = isBirthdayOn(gd, bday); // in-game calendar match (decorative)
+  G.daysTo = daysUntilBirthday(rn, bday);
+  G.weather = weatherFor(gd, G.isRealBirthday || G.gameIsBirthday);
+  G.season = seasonOf(gd);
   W._rainy = G.weather === 'rain';
 }
-function initialHour(now) {
-  if (HOUR_OVERRIDE != null) return HOUR_OVERRIDE;
-  return now.getHours() + now.getMinutes() / 60;
+// debug/test URL params that fast-forward the game clock
+function applyClockOverrides() {
+  const s = G.state; if (!s) return;
+  if (HOUR_OVERRIDE != null) s.clock.mins = clamp(Math.floor(HOUR_OVERRIDE * 60), 0, 1439);
+  const dp = PARAMS.get('day');
+  if (dp) s.clock.day = Math.max(1, Math.min(999, parseInt(dp, 10) || 1));
+  if (isSleepTime(s.clock)) s.clock.mins = DAY_START; // debug hour 22+ starts at morning
+}
+function ensureStoryQuest() {
+  const s = G.state; if (!s) return;
+  const day = s.clock.day;
+  if (!isStoryDay(day)) return;
+  const ch = chapterForDay(day);
+  if (!ch || !ch.task) return;
+  if (s.quest && s.quest.story && s.quest.chapter === day && s.quest.day === G.todayKey) return;
+  s.quest = chapterQuest(ch, G.todayKey);
 }
 function buildCtx() {
   const s = G.state;
   return makeCtx({
     now: G.date, date: G.date, name: s.name, birthday: s.birthday, stats: s.stats,
     hour: G.dayT, weather: G.weather, season: G.season, streak: s.streak, awayHours: G.awayHours,
-    daysTogether: Math.max(1, G.todayIdx - dayIndexOf(new Date(s.createdAt || Date.now())) + 1),
+    daysTogether: Math.max(1, s.clock?.day || 1),
     level: levelFor(s.stats.love), readyCrops: readyCount(s, G.date), quest: s.quest,
     firstMeeting: G.firstMeeting, isBirthday: G.isBirthday, daysTo: G.daysTo,
   });
@@ -378,7 +452,8 @@ function syncHUD() {
   $('#hud-season').textContent = `${seasonIco} ${capName(SEASON_RU[G.season] || '')}`;
   $('#hud-coins b').textContent = s.coins;
   $('#tb-date').textContent = formatDateRu(G.date);
-  $('#tb-date').title = `${formatDateRu(G.date)}, ${String(Math.floor(G.dayT)).padStart(2, '0')}:${String(Math.floor((G.dayT % 1) * 60)).padStart(2, '0')}`;
+  $('#tb-date').title = `${formatDateRu(G.date)} · игровой день ${s.clock.day}`;
+  if ($('#tb-clock')) $('#tb-clock').textContent = `🕗 ${clockHHMM(s.clock)}`;
   $('#tb-weather').textContent = WEATHER_ICO[G.weather] || '☀️';
   $('#tb-weather').title = WEATHER_RU[G.weather] || '';
   $('#tb-streak').textContent = '🔥 ' + (s.streak || 0);
@@ -387,6 +462,25 @@ function syncHUD() {
   $('#menu-garden-note').textContent = ready > 0 ? `созрело: ${ready} 🧺` : planted > 0 ? `растёт: ${planted} 🌿` : 'грядки и урожай';
   const bagN = Object.values(s.inv).reduce((a, b) => a + (b || 0), 0);
   $('#menu-bag-note').textContent = bagN > 0 ? `предметов: ${bagN}` : 'пока пусто';
+  const ch = chapterForDay(s.clock.day);
+  const storyNote = $('#menu-story-note');
+  if (storyNote) storyNote.textContent = s.story.done ? 'история пройдена ✓' : (isStoryDay(s.clock.day) ? `день ${s.clock.day}: ${ch?.title || ''}` : `день ${s.clock.day} · песочница`);
+  const menuClock = $('#menu-clock');
+  if (menuClock) menuClock.textContent = `День ${s.clock.day} · ${clockHHMM(s.clock)}`;
+  const houseNote = $('#menu-house-note');
+  if (houseNote) houseNote.textContent = (s.house === 'strawberry' && s.houseOwned?.strawberry) ? 'сейчас: клубничный 🍓' : (s.houseOwned?.strawberry ? 'классический (есть 🍓)' : 'классический домик');
+  const decorNote = $('#menu-decor-note');
+  if (decorNote) decorNote.textContent = `${s.decor?.lanterns || 0}/4 🏮 · ${s.decor?.flowerbeds || 0}/4 🌷`;
+  const albumNote = $('#menu-album-note');
+  if (albumNote) albumNote.textContent = (s.album?.length || 0) > 0 ? `снимков: ${s.album.length}` : 'пока нет фото';
+  const kitchenNote = $('#menu-kitchen-note');
+  if (kitchenNote) kitchenNote.textContent = `${s.counters.cook || 0} приготовлено`;
+  const gatherNote = $('#menu-gather-note');
+  if (gatherNote) gatherNote.textContent = s.gatherDay === G.todayKey ? 'на сегодня собрано ✓' : 'дары полянки';
+  const fishNote = $('#menu-fish-note');
+  if (fishNote) fishNote.textContent = `${s.counters.fish || 0} рыбок поймано`;
+  const sleepNote = $('#menu-sleep-note');
+  if (sleepNote) sleepNote.textContent = G.night ? 'утро уже скоро 💤' : `до утра · день ${s.clock.day + 1}`;
   $('#menu-quest').innerHTML = questBannerHTML();
   if (G.phase === 'free') updateActionHints();
 }
@@ -414,6 +508,11 @@ function syncWeather() {
 }
 
 // =================== WORLD SYNC ===================
+function decorCount(s, id) {
+  if (!s || !s.decor) return 0;
+  return id === 'lantern' ? (s.decor.lanterns || 0) : (s.decor.flowerbeds || 0);
+}
+const ACTIVE_HOUSE = s => (s && s.house === 'strawberry' && s.houseOwned?.strawberry) ? 'strawberry' : 'classic';
 function syncWorld() {
   const s = G.state; if (!s) return;
   const gPlots = W.garden.userData.plots;
@@ -432,6 +531,22 @@ function syncWorld() {
   }
   W.mailbox.userData.hasLetter = !!G.hasLetter;
   if (W.drift) W.drift.setSeason(G.season);
+  // active house (classic cottage or strawberry reward house)
+  const hk = ACTIVE_HOUSE(s);
+  if (W.houses) {
+    W.houseClassic.visible = hk === 'classic';
+    W.houseStrawberry.visible = hk === 'strawberry';
+    W.house = W.houses[hk];
+  }
+  // meadow friends unlocked by story progress
+  if (W.friends) for (const [name, f] of Object.entries(W.friends)) {
+    const met = !!s.story?.met?.[name];
+    const always = name === 'hryunik' && (s.clock?.day || 1) >= 1;
+    f.visible = !!(G.showAllFriends || met || (always && G.phase === 'free'));
+  }
+  // purchased decor
+  if (W.decorLanterns) W.decorLanterns.forEach((l, i) => { l.visible = i < (s.decor?.lanterns || 0); });
+  if (W.decorFlowerbeds) W.decorFlowerbeds.forEach((fb, i) => { fb.visible = i < (s.decor?.flowerbeds || 0); });
   hammy.setAccessory({ scarf: G.season === 'winter' || G.weather === 'snow', hat: G.isBirthday || G.phase === 'celebrate' });
   const party = G.phase === 'celebrate' || G.isBirthday;
   W.balloonCluster.visible = party;
@@ -476,7 +591,7 @@ function checkLevel() {
     say(levelUpLine(lv), 3800);
     const pos = hammy.root.position.clone(); pos.y += 2.2;
     emojis.pop('star', pos, 10); emojis.pop('heart', pos, 6);
-    journalAdd(s, { ico: '💞', text: `Наша дружба окрепла — теперь мы «${lv.title}»!` });
+    journalAdd(s, { ico: '💞', text: `Наша дружба окрепла — теперь мы «${lv.title}»!`, day: G.todayKey });
     saveNow();
   }
 }
@@ -493,11 +608,12 @@ function openModal(id) {
 function closeModal(id) {
   const el = $(id); if (!el) return;
   el.classList.add('hidden');
+  if (id === '#fish-panel') stopFishing();
   if (G.modal === id) G.modal = null;
   audio.pop();
 }
 function anyOverlayOpen() {
-  return !!document.querySelector('.modal:not(.hidden), #finale:not(.hidden), #photo-card:not(.hidden), #stargame:not(.hidden)');
+  return !!document.querySelector('.modal:not(.hidden), #finale:not(.hidden), #photo-card:not(.hidden), #stargame:not(.hidden)') || G.vnOpen;
 }
 
 // =================== START SCREEN ===================
@@ -546,18 +662,40 @@ function settleQuest() {
   audio.coin();
   toast(`📜 Просьба выполнена! +${q.reward} 🪙`, 3000);
   setTimeout(() => say(questDoneLine(q), 3400), 1300);
-  journalAdd(s, { ico: '📜', text: `Просьба выполнена: ${q.text.toLowerCase()} (+${q.reward} монеток)` });
+  let extra = '';
+  if (q.story) {
+    const ch = chapterForDay(q.chapter || s.clock.day);
+    const flag = 'chapterReward' + (ch?.day || q.chapter);
+    if (ch && ch.reward && !s.flags[flag]) {
+      s.flags[flag] = true;
+      const r = ch.reward;
+      if (r.coins) addCoins(s, r.coins);
+      for (const [id, n] of (r.items || [])) addItem(s, id, n);
+      const bits = [];
+      if (r.coins) bits.push(`+${r.coins} 🪙`);
+      for (const [id, n] of (r.items || [])) bits.push(`${ITEMS[id]?.ico || '🎁'} ${ITEMS[id]?.name || id}${n > 1 ? ' ×' + n : ''}`);
+      extra = ` · Глава «${ch.title}» пройдена: ${bits.join(' · ')}`;
+      if (r.done) {
+        s.flags.storyDone = true;
+        s.story.done = true;
+        journalAdd(s, { ico: '🏆', text: 'История «Hammy\'s Birthday World» пройдена! Все 10 дней вместе с друзьями!', day: G.todayKey });
+        audio.sparkle();
+      }
+    }
+  }
+  journalAdd(s, { ico: q.story ? '📖' : '📜', text: `Просьба выполнена: ${q.text.toLowerCase()} (+${q.reward} монеток)${extra}`, day: G.todayKey });
+  if (q.story) journalAdd(s, { ico: '📖', text: `Глава ${q.chapter}: «${chapterForDay(q.chapter)?.title || ''}» — задача дня выполнена!`, day: G.todayKey });
   checkAch(); saveNow(); syncHUD();
 }
 function canAct() {
-  if (G.phase !== 'free') return false;
+  if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return false;
   if (G.busy || performance.now() < G.actionLock) return false;
   return true;
 }
 
 // =================== INTERACTIONS ===================
 function reactClick() {
-  if (G.phase !== 'free') return;
+  if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
   if (G.night) { say(nightClickLine(), 2200); return; }
   if (!canAct()) return;
   const s = G.state;
@@ -709,10 +847,25 @@ async function doPhoto() {
   s.counters.photo++;
   audio.camera();
   $('#flash').classList.add('go'); await wait(140); $('#flash').classList.remove('go');
-  const img = $('#photo-img'); img.src = renderer.domElement.toDataURL('image/png');
-  $('.photo-cap').textContent = G.isBirthday ? 'С днём рождения! 🎂' : 'Наше уютное фото 📸';
+  const full = renderer.domElement.toDataURL('image/png');
+  const img = $('#photo-img'); img.src = full;
+  const cap = G.isBirthday ? 'С днём рождения! 🎂' : `День ${s.clock.day} на полянке`;
+  $('.photo-cap').textContent = cap;
+  // save a small thumbnail into the photo album (keeps localStorage tiny)
+  try {
+    const c = document.createElement('canvas'); c.width = 192; c.height = 120;
+    const x = c.getContext('2d');
+    const src = renderer.domElement, sw = src.width || 300, sh = src.height || 150;
+    const sc = Math.max(192 / sw, 120 / sh), dw = sw * sc, dh = sh * sc;
+    x.fillStyle = '#ffe9f2'; x.fillRect(0, 0, 192, 120);
+    x.drawImage(src, (192 - dw) / 2, (120 - dh) / 2, dw, dh);
+    s.album = Array.isArray(s.album) ? s.album : [];
+    s.album.push({ day: G.todayKey, gameDay: s.clock.day, cap, src: c.toDataURL('image/jpeg', .58) });
+    while (s.album.length > 6) s.album.shift();
+  } catch (e) { /* thumbnail is best-effort */ }
+  questTick('photo');
   $('#photo-card').classList.remove('hidden');
-  checkAch(); saveNow();
+  checkAch(); syncHUD(); saveNow();
 }
 
 const ACTIONS = { pet: doPet, feed: openFeedPicker, play: doPlay, brush: doBrush, gift: doGift, photo: doPhoto };
@@ -750,7 +903,7 @@ function claimLetter() {
   s.counters.letters++;
   s.mailDay = G.todayKey;
   G.hasLetter = false; G.letterReward = null;
-  journalAdd(s, { ico: G.isBirthday ? '🎂' : '💌', text: `Письмо из почтового ящика: +${r.coins} монеток и семечко (${ITEMS[r.seedId].short})` });
+  journalAdd(s, { ico: G.isBirthday ? '🎂' : '💌', text: `Письмо из почтового ящика: +${r.coins} монеток и семечко (${ITEMS[r.seedId].short})`, day: G.todayKey });
   audio.coin(); audio.sparkle();
   toast(`💌 +${r.coins} 🪙 и семечко в сумочке!`, 2800);
   emojis.pop('heart', new THREE.Vector3(0, 2, 0), 5);
@@ -818,7 +971,7 @@ function endStarGame() {
     if (coins > 0) addCoins(s, coins);
     s.counters.stars += SG.caught;
     if (score > 0) {
-      journalAdd(s, { ico: '🌟', text: `«Звёздный дождь»: поймано ${SG.caught} звёздочек, заработано ${coins} монеток` });
+      journalAdd(s, { ico: '🌟', text: `«Звёздный дождь»: поймано ${SG.caught} звёздочек, заработано ${coins} монеток`, day: G.todayKey });
     }
     checkAch(); saveNow(); syncHUD();
   }
@@ -1074,14 +1227,254 @@ function sellAll() {
   renderBag(); syncHUD(); checkAch(); saveNow();
 }
 
+// =================== KITCHEN (COOKING) ===================
+function renderKitchen() {
+  const s = G.state; if (!s) return;
+  const wrap = $('#kitchen-list'); if (!wrap) return;
+  const note = $('#kitchen-note');
+  if (note) note.textContent = `Приготовлено угощений: ${s.counters.cook || 0}. Ингредиенты — с грядок и полянки.`;
+  wrap.innerHTML = COOK_RECIPES.map(r => {
+    const parts = Object.entries(r.need).map(([id, n]) => {
+      const have = itemCount(s, id), it = ITEMS[id];
+      const ok = have >= n;
+      return `<span class="ing${ok ? ' ok' : ''}">${it?.ico || '•'} ${have}/${n}</span>`;
+    }).join('');
+    const can = Object.entries(r.need).every(([id, n]) => itemCount(s, id) >= n);
+    return `<div class="item-row recipe-row" data-recipe="${r.id}">
+      <span class="item-ico">${r.ico}</span>
+      <div class="item-info"><b>${esc(r.name)}</b><small>${esc(r.note)}</small><div class="ing-row">${parts}</div></div>
+      <div class="item-btns"><span class="item-count">в сумке: ${itemCount(s, r.out)}</span>
+        <button class="btn-mini" data-cook="${r.id}" ${can ? '' : 'disabled'}>Сготовить</button></div></div>`;
+  }).join('');
+  $$('#kitchen-list [data-cook]').forEach(b => b.addEventListener('click', () => doCook(b.dataset.cook)));
+}
+function openKitchen() { closeModal('#menu'); renderKitchen(); openModal('#kitchen-panel'); }
+function doCook(recipeId) {
+  const s = G.state; if (!s || G.phase !== 'free') return;
+  const r = COOK_RECIPES.find(x => x.id === recipeId); if (!r) return;
+  for (const [id, n] of Object.entries(r.need)) if (itemCount(s, id) < n) { toast('Не хватает ингредиентов…', 1900); audio.pop(); return; }
+  for (const [id, n] of Object.entries(r.need)) removeItem(s, id, n);
+  addItem(s, r.out, 1);
+  s.counters.cook++;
+  addStat('mood', 3); addLove(1);
+  audio.bell(); audio.pop();
+  const it = ITEMS[r.out];
+  toast(`🍳 Готово: ${it?.name || r.name}! ${it?.ico || ''}`, 2600);
+  say(`Ммм, ${it?.name?.toLowerCase() || r.name}! Пальчики оближешь! 😋`, 3000);
+  emojis.pop('heart', hammy.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), 4);
+  checkAch(); syncHUD();
+  questTick('cook');
+  saveNow();
+  if (!$('#kitchen-panel').classList.contains('hidden')) renderKitchen();
+}
+
+// =================== GATHERING ===================
+function renderGather() {
+  const s = G.state; if (!s) return;
+  const done = s.gatherDay === G.todayKey;
+  const note = $('#gather-note');
+  if (note) note.textContent = done ? 'На сегодня дары полянки уже собраны — приходи завтра! 🌿' : 'Выбери, что собрать. Каждое утро полянка дарит новые дары!';
+  const wrap = $('#gather-list'); if (!wrap) return;
+  wrap.innerHTML = GATHER_SPOTS.map(sp => {
+    const have = itemCount(s, sp.item), it = ITEMS[sp.item];
+    return `<div class="item-row">
+      <span class="item-ico">${sp.ico}</span>
+      <div class="item-info"><b>${esc(sp.name)}</b><small>${esc(it?.desc || '')} · даст ${sp.max} шт.</small></div>
+      <div class="item-btns"><span class="item-count">в сумке: ${have}</span>
+        <button class="btn-mini" data-gather="${sp.id}" ${done ? 'disabled' : ''}>${done ? 'Собрано ✓' : '🧺 Собрать'}</button></div></div>`;
+  }).join('');
+  $$('#gather-list [data-gather]').forEach(b => b.addEventListener('click', () => doGather(b.dataset.gather)));
+}
+function openGather() { closeModal('#menu'); renderGather(); openModal('#gather-panel'); }
+function doGather(spotId) {
+  const s = G.state; if (!s || G.phase !== 'free') return;
+  if (s.gatherDay === G.todayKey) { toast('На сегодня уже собрано 🌿', 1800); return; }
+  const sp = GATHER_SPOTS.find(x => x.id === spotId); if (!sp) return;
+  const n = sp.max;
+  addItem(s, sp.item, n);
+  s.gatherDay = G.todayKey;
+  s.counters.gather++;
+  addStat('mood', 2); addLove(1);
+  audio.rustle(); audio.pop();
+  const it = ITEMS[sp.item];
+  toast(`${sp.ico} Собрано: ${it.name} ×${n} — в сумочку!`, 2400);
+  say(`${sp.name}! Смотри, что нашёл(ла): ${it.name} ×${n}! ${sp.ico}`, 2800);
+  emojis.pop('star', new THREE.Vector3(0, 1.4, 2.8), 4);
+  checkAch(); syncHUD();
+  questTick('gather', null, n);
+  saveNow();
+  if (!$('#gather-panel').classList.contains('hidden')) renderGather();
+}
+
+// =================== FISHING MINI-GAME ===================
+function openFish() {
+  if (G.phase !== 'free') return;
+  closeModal('#menu');
+  openModal('#fish-panel');
+  startFishRound();
+}
+function startFishRound() {
+  const f = G.fish;
+  f.running = true; f.t = 0; f.dir = 1; f.speed = .82 + Math.random() * .55;
+  f.zoneA = Math.min(.14 + Math.random() * .52, .64); f.zoneB = f.zoneA + .26;
+  f.tries = 0;
+  const res = $('#fish-result'); if (res) res.textContent = 'Поплавок гуляет по водичке… Нажми «Подсечь!», когда он в зелёной зоне!';
+  const btn = $('#fish-btn'); if (btn) btn.textContent = '🎣 Подсечь!';
+  const zb = $('#fish-zone'); if (zb) { zb.style.left = (f.zoneA * 100) + '%'; zb.style.width = ((f.zoneB - f.zoneA) * 100) + '%'; }
+  const stat = $('#fish-stat'); if (stat && G.state) stat.textContent = `Поймано рыбок: ${G.state.counters.fish || 0}`;
+  const ind = $('#fish-indicator'); if (ind) ind.style.left = '0%';
+}
+function stopFishing() { G.fish.running = false; }
+function updateFishGame(dt) {
+  const f = G.fish; if (!f.running) return;
+  f.t += f.dir * f.speed * dt;
+  if (f.t >= 1) { f.t = 1; f.dir = -1; } else if (f.t <= 0) { f.t = 0; f.dir = 1; }
+  const ind = $('#fish-indicator'); if (ind) ind.style.left = (f.t * 100) + '%';
+}
+function fishStrike() {
+  const s = G.state, f = G.fish; if (!s || G.phase !== 'free') return;
+  if (!f.running) { startFishRound(); return; }
+  const inZone = f.t >= f.zoneA && f.t <= f.zoneB;
+  if (!inZone) {
+    f.tries++;
+    audio.pop();
+    const res = $('#fish-result'); if (res) res.textContent = 'Ой! Поплавок дёрнулся не вовремя — рыбка уплыла… Попробуй ещё! 🐟💨';
+    f.zoneA = Math.min(.14 + Math.random() * .52, .64); f.zoneB = f.zoneA + .26;
+    const zb = $('#fish-zone'); if (zb) { zb.style.left = (f.zoneA * 100) + '%'; zb.style.width = ((f.zoneB - f.zoneA) * 100) + '%'; }
+    return;
+  }
+  const gold = Math.random() < .2;
+  const id = gold ? 'goldfish' : 'fish';
+  f.running = false; f.dir = 1;
+  addItem(s, id, 1);
+  s.counters.fish++;
+  addStat('mood', 4); addLove(gold ? 3 : 2);
+  audio.bell(); if (gold) audio.sparkle();
+  const it = ITEMS[id];
+  const res = $('#fish-result'); if (res) res.textContent = `${gold ? '✨ Золотая рыбка!' : '🐟 Клюнуло!'} ${it.name} — в сумочку!`;
+  const btn = $('#fish-btn'); if (btn) btn.textContent = '🎣 Ещё раз!';
+  const stat = $('#fish-stat'); if (stat) stat.textContent = `Поймано рыбок: ${s.counters.fish}`;
+  toast(`${it.ico} Поймано: ${it.name}!`, 2400);
+  say(gold ? 'Золотая рыбка!! Вот это удача! ✨🐠' : 'Рыбка! Настоящая, с пруда! 🐟', 3000);
+  emojis.pop('star', new THREE.Vector3(4.25, 1.2, -1.25), 5);
+  checkAch(); syncHUD();
+  questTick('fish');
+  saveNow();
+}
+
+// =================== HOUSE PICKER ===================
+function renderHouse() {
+  const s = G.state; if (!s) return;
+  const cur = ACTIVE_HOUSE(s), owned = !!s.houseOwned?.strawberry;
+  const wrap = $('#house-list'); if (!wrap) return;
+  const card = (key, ico, name, desc, action) => `<div class="house-option${cur === key ? ' on' : ''}" data-house-card="${key}">
+      <div class="house-emoji">${ico}</div>
+      <div class="house-info"><b>${name}</b><small>${desc}</small></div>
+      ${action}</div>`;
+  let html = '';
+  html += card('classic', '🏡', 'Классический домик', 'Уютная круглая избушка с розовой крышей. Любимая классика!',
+    owned
+      ? `<button class="btn-mini${cur === 'classic' ? ' ghost' : ''}" data-house="classic" ${cur === 'classic' ? 'disabled' : ''}>${cur === 'classic' ? 'Живёшь здесь ✓' : 'Переехать'}</button>`
+      : `<span class="house-tag">${cur === 'classic' ? 'Сейчас здесь ✓' : 'Твой дом'}</span>`);
+  html += card('strawberry', '🍓', HOUSE_SHOP.name, HOUSE_SHOP.desc,
+    owned
+      ? `<button class="btn-mini${cur === 'strawberry' ? ' ghost' : ''}" data-house="strawberry" ${cur === 'strawberry' ? 'disabled' : ''}>${cur === 'strawberry' ? 'Живёшь здесь ✓' : 'Переехать'}</button>`
+      : `<button class="btn-mini" data-buy-house="1" ${s.coins >= HOUSE_SHOP.price ? '' : 'disabled'}>Купить за ${HOUSE_SHOP.price} 🪙</button>`);
+  wrap.innerHTML = html;
+  $$('#house-list [data-house]').forEach(b => b.addEventListener('click', () => setHouse(b.dataset.house)));
+  $$('#house-list [data-buy-house]').forEach(b => b.addEventListener('click', buyHouse));
+  const note = $('#house-note');
+  if (note) note.textContent = `У тебя ${s.coins} 🪙 · ` + (owned ? 'Оба домика твои! Можно переезжать когда захочешь 🏡' : `Клубничный домик открывается и по сюжету, и за ${HOUSE_SHOP.price} 🪙 в любой день.`);
+}
+function openHouse() { closeModal('#menu'); renderHouse(); openModal('#house-panel'); }
+function setHouse(key) {
+  const s = G.state; if (!s) return;
+  if (key === 'strawberry' && !s.houseOwned?.strawberry) return;
+  if (key !== 'classic' && key !== 'strawberry') return;
+  if (s.house === key) return;
+  s.house = key;
+  audio.pop();
+  toast(key === 'strawberry' ? '🍓 Переехали в клубничный домик!' : '🏡 Вернулись в классический домик!', 2200);
+  syncWorld(); syncHUD(); checkAch(); saveNow();
+  renderHouse();
+}
+function buyHouse() {
+  const s = G.state; if (!s) return;
+  if (s.houseOwned?.strawberry) { setHouse('strawberry'); return; }
+  if (s.coins < HOUSE_SHOP.price) { audio.pop(); toast('Не хватает монеток на клубничный домик 🪙', 2000); return; }
+  addCoins(s, -HOUSE_SHOP.price);
+  s.houseOwned = { classic: true, ...(s.houseOwned || {}), strawberry: true };
+  s.house = 'strawberry';
+  audio.coin(); audio.bell();
+  journalAdd(s, { ico: '🍓', text: 'Купили клубничный домик за 80 монеток — теперь можно переезжать туда и обратно!', day: G.todayKey });
+  toast('🍓 Клубничный домик теперь твой!', 3000);
+  syncWorld(); syncHUD(); checkAch(); saveNow();
+  renderHouse();
+}
+
+// =================== DECOR SHOP ===================
+function renderDecor() {
+  const s = G.state; if (!s) return;
+  const wrap = $('#decor-list'); if (!wrap) return;
+  wrap.innerHTML = DECOR_SHOP.map(d => {
+    const count = decorCount(s, d.id), max = d.max || 4, full = count >= max;
+    const afford = s.coins >= d.price;
+    return `<div class="item-row">
+      <span class="item-ico">${d.ico}</span>
+      <div class="item-info"><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></div>
+      <div class="item-btns"><span class="item-count">${count}/${max}</span>
+        <button class="btn-mini" data-decor="${d.id}" ${full || !afford ? 'disabled' : ''}>${full ? 'Максимум ✓' : `Купить за ${d.price} 🪙`}</button></div></div>`;
+  }).join('');
+  $$('#decor-list [data-decor]').forEach(b => b.addEventListener('click', () => buyDecor(b.dataset.decor)));
+  const note = $('#decor-note');
+  if (note) note.textContent = `У тебя ${s.coins} 🪙 · фонарики светятся ночью, а клумбы цветут в любое время!`;
+}
+function openDecor() { closeModal('#menu'); renderDecor(); openModal('#decor-panel'); }
+function buyDecor(id) {
+  const s = G.state; if (!s) return;
+  const d = DECOR_SHOP.find(x => x.id === id); if (!d) return;
+  const count = decorCount(s, id), max = d.max || 4;
+  if (count >= max) { toast('Уже куплено по максимуму ✨', 1800); return; }
+  if (s.coins < d.price) { audio.pop(); toast('Не хватает монеток 🪙', 1800); return; }
+  addCoins(s, -d.price);
+  s.decor = { lanterns: 0, flowerbeds: 0, ...(s.decor || {}) };
+  if (id === 'lantern') s.decor.lanterns = count + 1; else s.decor.flowerbeds = count + 1;
+  s.counters.decor++;
+  audio.coin(); audio.bell();
+  toast(`🎀 Украшено: ${d.ico} ${d.name} (${count + 1}/${max})`, 2400);
+  say(id === 'lantern' ? 'Какой уютный фонарик! Теперь вечером будет ещё светлее 🏮' : 'Какая красивая клумба! Полянка прямо расцвела 🌷', 2800);
+  emojis.pop('heart', hammy.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), 4);
+  syncWorld(); syncHUD();
+  checkAch();
+  questTick('decor');
+  saveNow();
+  if (!$('#decor-panel').classList.contains('hidden')) renderDecor();
+}
+
+// =================== PHOTO ALBUM ===================
+function renderAlbum() {
+  const s = G.state; if (!s) return;
+  const wrap = $('#album-list'); if (!wrap) return;
+  const a = s.album || [];
+  wrap.innerHTML = a.length ? a.slice().reverse().map(p => `<figure class="album-item">
+      <img src="${p.src}" alt="${esc(p.cap || 'фото')}">
+      <figcaption><b>${esc(p.cap || 'Наше фото')}</b><small>День ${p.gameDay || '—'} · ${esc(p.day || '')}</small></figcaption>
+    </figure>`).join('')
+    : `<div class="empty-note">В альбоме пока пусто… Сделай фото кнопкой 📸 «Фото» — оно сохранится здесь!</div>`;
+  const note = $('#album-note'); if (note) note.textContent = `Снимков в альбоме: ${a.length}/6 (хранятся последние 6)`;
+}
+function openAlbum() { closeModal('#menu'); renderAlbum(); openModal('#album-panel'); }
+
 // =================== JOURNAL / SETTINGS ===================
 function renderJournal() {
   const s = G.state, c = s.counters;
-  const days = Math.max(1, G.todayIdx - dayIndexOf(new Date(s.createdAt || Date.now())) + 1);
+  const days = Math.max(1, s.clock?.day || 1);
   const stats = [
-    ['📅', days, 'дней вместе'], ['🔥', s.streak || 0, 'серия дней'], ['🏆', s.bestStreak || 0, 'рекорд серии'],
+    ['📅', days, 'игровых дней'], ['🔥', s.streak || 0, 'серия дней'], ['🏆', s.bestStreak || 0, 'рекорд серии'],
     ['🌱', c.planted || 0, 'посажено'], ['🧺', c.harvest || 0, 'собрано'], ['📜', c.quests || 0, 'просьб выполнено'],
     ['💌', c.letters || 0, 'писем прочитано'], ['🌟', c.stars || 0, 'звёзд поймано'], ['🪙', c.coinsEarned || 0, 'монет заработано'],
+    ['📖', c.chapters || 0, 'сцен истории'], ['🍳', c.cook || 0, 'приготовлено'], ['🎣', c.fish || 0, 'рыбок поймано'],
+    ['🧺', c.gather || 0, 'даров собрано'],
   ];
   $('#journal-stats').innerHTML = stats.map(([ico, v, l]) => `<div class="jstat"><span class="jv">${ico} ${v}</span><span class="jl">${l}</span></div>`).join('');
   const rows = s.journal || [];
@@ -1130,7 +1523,7 @@ function saveSettings() {
   s.name = name; s.birthday = clampBirthday({ month, day });
   s.settings.quality = G.setQ || s.settings.quality || 'high';
   applyGraphics();
-  refreshCalendar(effectiveNow());
+  refreshCalendar();
   saveNow(); syncHUD();
   closeModal('#settings-panel');
   audio.bell();
@@ -1145,33 +1538,115 @@ function openMenu() {
   openModal('#menu');
 }
 
-// =================== DAY / NIGHT ===================
+// =================== DAY / NIGHT (game clock, no real time) ===================
 const _sunDir = new THREE.Vector3();
-let nightLightsOn = false, dayTween = null, vignetteLast = -1;
+let nightLightsOn = false, vignetteLast = -1;
+const NIGHT_FALL_HOUR = 20.5; // the 20:00 story scene plays in sunset light; twilight falls at 20:30
 
 function enterNight(silent = false) {
   const s = G.state; if (!s) return;
   if (!s.flags.sawNight) { s.flags.sawNight = true; checkAch(); }
-  if (!silent) { toast('🌙 Хомячок устал и идёт спать…', 3000); say(sleepLine(Math.random), 2600); }
+  if (!silent) { toast('🌙 Вечереет… Хомячок устраивается спать в кроватке 💤', 2800); say(sleepLine(Math.random), 2600); }
   hammy.root.position.copy(BEDSPOT); hammy.root.rotation.y = 1.9;
   hammy.setSad(false); hammy.setAction('sleepy', 0);
   saveNow();
+  syncHUD();
 }
 function enterMorning(silent = false) {
   if (!silent) { toast('☀️ Доброе утро! Хомячок проснулся! 🐹', 3000); say(wakeLine(Math.random), 2600); }
   hammy.root.position.copy(HOME); hammy.root.rotation.y = .4;
-  hammy.setAction('idle', 0);
+  hammy.setSad(false); hammy.setAction('idle', 0);
+  syncHUD();
 }
 function enterFree() {
   G.phase = 'free'; G.busy = false; G.actionLock = 0;
-  if (G.night) enterNight(false); else { hammy.setAction('idle', 0); }
-  syncWorld(); syncHUD();
+  syncWorld();
+  if (G.night) enterNight(true); else { hammy.root.position.copy(HOME); hammy.setAction('idle', 0); }
+  syncHUD();
+}
+
+// =================== STORY / VISUAL NOVEL ===================
+function openVNScene(scene) {
+  if (!scene || vn.isOpen()) return Promise.resolve(null);
+  hideBubble(); closeAllModals();
+  G.vnOpen = true; activeSceneId = scene.id;
+  audio.pop();
+  return vn.play(scene).then(res => {
+    G.vnOpen = false; activeSceneId = null;
+    hammy.setAction('idle', 0);
+    syncWorld(); syncHUD(); saveNow();
+    return res;
+  }, err => { G.vnOpen = false; activeSceneId = null; throw err; });
+}
+function realBdayPending() {
+  const s = G.state;
+  return !!(s && G.isRealBirthday && s.realBdayGreeted !== G.realKey);
+}
+// the key gift moment: friends greet Veronika on her real birthday, then the party
+async function realBdayFlow() {
+  const s = G.state; if (!s || !realBdayPending() || G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 6e5; hideBubble();
+  G.showAllFriends = true; syncWorld();
+  const res = await openVNScene(realBirthdayScene(s.name));
+  if (res) {
+    s.realBdayGreeted = G.realKey;
+    journalAdd(s, { ico: '🎂', text: 'Хэмми и все друзья поздравили меня с настоящим днём рождения!', day: G.todayKey });
+    checkAch(); saveNow();
+  } else { G.showAllFriends = false; syncWorld(); }
+  G.storyBusy = false; G.busy = false; G.actionLock = 0;
+  syncHUD();
+  if (res && G.phase === 'free' && !G.vnOpen) {
+    if (G.isBirthday && s.celebratedOn !== G.todayKey) { await wait(250); celebrate(false); }
+    else runPendingSlotsOnStart();
+  }
+}
+const SLOT_START_HOUR = 12, SLOT_EVENING_HOUR = EVENING_MIN / 60;
+function slotForHour(h) { if (h < SLOT_START_HOUR) return 'morning'; if (h < SLOT_EVENING_HOUR) return 'noon'; return 'evening'; }
+async function runStorySlot(slot, opts = {}) {
+  const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy) return null;
+  if (realBdayPending() && !opts.noBday) { realBdayFlow(); return null; }
+  const day = s.clock.day, key = sceneKey(day, slot);
+  if (s.story.played[key] && !opts.force) return null;
+  let scene = null, ch = null;
+  if (isStoryDay(day)) {
+    ch = chapterForDay(day);
+    scene = sceneFor(day, slot);
+    if (!scene) return null;
+  } else {
+    if (slot === 'noon') return null;
+    scene = sandboxScene(day, slot, s.name);
+    if (!scene) return null;
+  }
+  if (ch?.met) for (const n of ch.met) s.story.met[n] = true;
+  G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 6e5; hideBubble();
+  syncWorld();
+  if (ch) {
+    toast(`${ch.ico || '📖'} Глава ${day}: «${ch.title}»`, 2600);
+    await wait(480);
+  }
+  const res = await openVNScene(scene);
+  s.story.played[key] = true;
+  s.counters.chapters = (s.counters.chapters || 0) + 1;
+  s.counters.storyDays = new Set(Object.keys(s.story.played).map(k => String(k).split(':')[0])).size;
+  G.storyBusy = false; G.busy = false; G.actionLock = 0;
+  syncWorld(); syncHUD(); checkAch(); saveNow();
+  // day 10 evening: the big meadow party with the cake
+  if (day === 10 && slot === 'evening' && !s.flags.finalPartyShown) {
+    s.flags.finalPartyShown = true; s.flags.finalParty = true;
+    await wait(600);
+    if (G.phase === 'free' && !G.vnOpen && G.state === s) await celebrate(false);
+  }
+  return res;
+}
+function runPendingSlotsOnStart() {
+  const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  if (realBdayPending()) { realBdayFlow(); return; }
+  runStorySlot(slotForHour(G.dayT));
 }
 
 // Applies the soft pastel time-of-day palette (see atmosphere.js):
 // sky / fog colours, tinted hemisphere + sun + fill lights, sun direction, exposure, env sheen.
 function updateDayNight(dt) {
-  if (dayTween) { dayTween.t += dt; const p = Math.min(1, dayTween.t / dayTween.dur); G.dayT = (dayTween.from + dayTween.delta * ease(p)) % 24; if (p >= 1) dayTween = null; }
   const P = sampleAtmosphere(G.dayT, G.weather);
   const day = P.daylight, nf = P.stars;
 
@@ -1216,7 +1691,7 @@ function updateDayNight(dt) {
   for (const p of (W.puddles || [])) p.material.color.setHex(day > .35 ? 0xb9e2f6 : 0x6776b4);
   if (vignetteEl) { const v = Math.round((.55 + .4 * nf) * 20) / 20; if (v !== vignetteLast) { vignetteLast = v; vignetteEl.style.opacity = v; } }
 
-  const wantNight = day < .35;
+  const wantNight = P.night && G.dayT >= NIGHT_FALL_HOUR;
   if (wantNight !== nightLightsOn) {
     nightLightsOn = wantNight;
     if (audio.ctx) audio.setRain(G.weather === 'rain' && !wantNight);
@@ -1224,20 +1699,50 @@ function updateDayNight(dt) {
   if (wantNight !== G.night) {
     G.night = wantNight;
     document.body.classList.toggle('night', wantNight);
-    $('#daynight-btn').textContent = wantNight ? '☀️' : '🌙';
-    if (G.phase === 'free') { if (wantNight) enterNight(); else enterMorning(); }
+    if (G.phase === 'free') {
+      // while a visual-novel scene is open, keep the change silent (the hamster goes to bed / wakes quietly)
+      if (wantNight) enterNight(G.vnOpen || G.storyBusy); else enterMorning(G.vnOpen || G.storyBusy);
+    }
   }
 }
-function setDayTarget(h, dur = 5) {
-  const cur = G.dayT; let delta = ((h - cur) % 24 + 24) % 24; if (delta < .1) delta = 24;
-  dayTween = { from: cur, delta, t: 0, dur };
+// debug/test helper: jump the game clock to an hour of the current day
+function setDayTarget(h) {
+  const s = G.state; if (!s) return;
+  s.clock.mins = clamp(Math.round((((Number(h) || 0) % 24) + 24) % 24 * 60), 0, 1439);
+  G.dayT = s.clock.mins / 60;
+  updateDayNight(0);
+}
+
+// =================== GAME CLOCK (no real time) ===================
+// One real second = MIN_PER_SEC game minutes. The clock only runs in the free
+// sandbox with no panel / visual-novel open. 12:00 / 20:00 trigger story scenes,
+// 22:00 sends the hamster to bed (next game day at 07:00).
+function updateGameClock(dt) {
+  const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  if (anyOverlayOpen()) return;
+  const clk = s.clock, prev = clk.mins, prevDay = clk.day;
+  advanceClock(clk, dt);
+  processClockStep(prev, prevDay);
+}
+function processClockStep(prevMins, prevDay) {
+  const s = G.state; if (!s) return;
+  const clk = s.clock;
+  G.dayT = clk.mins / 60;
+  if (clk.day !== prevDay) { doSleep(true); return; }
+  if (reachedMinute(prevMins, clk.mins, 12 * 60) && isStoryDay(clk.day) && sceneFor(clk.day, 'noon')) {
+    runStorySlot('noon');
+  }
+  if (reachedMinute(prevMins, clk.mins, EVENING_MIN)) {
+    runStorySlot('evening');
+  }
+  if (isSleepTime(clk)) doSleep(true);
 }
 
 // =================== WANDER ===================
-const WAYPOINTS = [[1.8, .9], [-1.5, 1.6], [2.3, -1.2], [-2.2, -.9], [-.5, 2.15], [1.9, 1.9], [-2.6, 1.2]].map(p => new THREE.Vector3(p[0], HOME.y, p[1]));
+const WAYPOINTS = WANDER_SPOTS.map(p => new THREE.Vector3(p.x, groundHeightAt(p.x, p.z), p.z));
 let wpIdx = -1, wanderPause = 5;
 function updateWander(dt) {
-  if (G.phase !== 'free' || G.night || G.busy || hammy.action === 'walk' || hammy.action !== 'idle') return;
+  if (G.phase !== 'free' || G.night || G.busy || G.vnOpen || G.storyBusy || hammy.action !== 'idle') return;
   if (anyOverlayOpen()) return;
   wanderPause -= dt;
   if (wanderPause > 0) return;
@@ -1260,10 +1765,12 @@ function updateWander(dt) {
 
 // =================== IDLE CHATTER / LIVE STATS ===================
 function liveStats(dt) {
-  if (G.phase !== 'free' || !G.state) return;
-  G.decayAcc += dt;
-  if (G.decayAcc < 1) return;
-  const k = G.decayAcc / 3600; G.decayAcc = 0;
+  if (G.phase !== 'free' || !G.state || G.vnOpen || G.storyBusy || anyOverlayOpen()) return;
+  // needs decay by *game* minutes (never by real time)
+  G.decayAccMin = (G.decayAccMin || 0) + dt * MIN_PER_SEC;
+  if (G.decayAccMin < 1) return;
+  const mins = G.decayAccMin; G.decayAccMin = 0;
+  const k = mins / 60; // game hours
   const s = G.state.stats, d = CONFIG.decay;
   s.food = clamp(s.food - d.food * k, 8, 100);
   s.clean = clamp(s.clean - d.clean * k, 8, 100);
@@ -1298,6 +1805,7 @@ async function celebrate(manual = false) {
   if (G.phase === 'celebrate' || !G.state) return;
   closeAllModals();
   G.phase = 'celebrate'; G.partyManual = !!manual; G.busy = true; G.actionLock = performance.now() + 9e6;
+  G.showAllFriends = true;
   hideBubble(); syncWorld();
   resetCakeVisual();
   W.balloonCluster.visible = true;
@@ -1306,13 +1814,15 @@ async function celebrate(manual = false) {
   toast(`Это всё для тебя, ${G.state.name}! 💝`, 3000); audio.sparkle();
   hammy.setSad(false); hammy.setAction('idle', 0);
   await wait(1400);
-  hammy.root.position.set(0, .16, -1.4); hammy.root.rotation.y = 0; hammy.setAction('wave', 1.6, 'idle');
+  const px = 0.2, pz = -1.35, py = groundHeightAt(px, pz);
+  hammy.root.position.set(px, py, pz); hammy.root.rotation.y = -.15; hammy.setAction('wave', 1.6, 'idle');
   // cake appears with a scale pop
   await tween(.9, t => { const s = ease(t); W.cake.scale.setScalar(Math.max(.0001, s)); W.cake.rotation.y = (1 - t) * 4; });
   audio.bell(); await wait(450);
   for (const c of W.cake.userData.candles) { c.userData.on = true; c.userData.flame.scale.setScalar(1); c.userData.glow.intensity = .9; audio.pop(); await wait(240); }
-  confetti.burst(new THREE.Vector3(0, 2.4, -3.1), { n: 120, up: 6 }); audio.confetti();
-  emojis.pop('star', new THREE.Vector3(0, 2, -3.1), 8); emojis.pop('heart', new THREE.Vector3(0, 2, -3.1), 5);
+  const top = cakeTop();
+  confetti.burst(top, { n: 120, up: 6 }); audio.confetti();
+  emojis.pop('star', top, 8); emojis.pop('heart', top, 5);
   say(`${G.state.name}, загадывай желание… 🥺✨`, 4200); await wait(2900);
   if (G.phase !== 'celebrate') return;
   toast(`${G.state.name}, задуй свечки! Нажми на экран ✨`, 4200);
@@ -1325,16 +1835,17 @@ async function celebrate(manual = false) {
   if (G.phase === 'celebrate') await blowCandles();
 }
 async function blowCandles() {
-  const s = G.state; if (!s) return;
+  const s = G.state; if (!s || G.blowing) return; G.blowing = true;
   audio.blow(); hideBubble();
   for (const c of W.cake.userData.candles) {
     if (!c.userData.on) continue; c.userData.on = false;
     await tween(.35, t => { c.userData.flame.scale.setScalar(Math.max(.0001, 1 - t)); c.userData.glow.intensity = .9 * (1 - t); });
   }
   for (const c of W.cake.userData.candles) { c.userData.on = false; c.userData.flame.scale.setScalar(.0001); c.userData.glow.intensity = 0; }
-  emojis.pop('smoke', new THREE.Vector3(0, 2.25, -3.1), 6);
-  confetti.burst(new THREE.Vector3(0, 2.6, -3.1), { n: 180, up: 7, spread: 5 }); audio.confetti(); audio.fanfare();
-  emojis.pop('heart', new THREE.Vector3(0, 2.4, -3.1), 10); emojis.pop('star', new THREE.Vector3(0, 2.4, -3.1), 10);
+  const top = cakeTop();
+  emojis.pop('smoke', top, 6);
+  confetti.burst(new THREE.Vector3(top.x, top.y + .35, top.z), { n: 180, up: 7, spread: 5 }); audio.confetti(); audio.fanfare();
+  emojis.pop('heart', top, 10); emojis.pop('star', top, 10);
   hammy.setAction('dance', 3.2, 'idle');
   addStat('mood', 15); addLove(8);
   s.flags.blewUp = true;
@@ -1344,7 +1855,8 @@ async function blowCandles() {
   toast('Желание загадано! ✨', 2400);
   checkAch(); syncHUD(); saveNow();
   await wait(1900);
-  const g = buildGiftMini(); g.scale.setScalar(.0001); g.position.set(0, .75, -.9); scene.add(g);
+  const g = buildGiftMini(); g.scale.setScalar(.0001);
+  g.position.set(hammy.root.position.x, hammy.root.position.y + .75, hammy.root.position.z + .55); scene.add(g);
   await tween(.8, t => { g.scale.setScalar(Math.max(.0001, ease(t))); g.rotation.y = t * 6; });
   hammy.setAction('hug', 2.8, 'wave'); audio.giggle();
   const bonus = G.isBirthday ? 25 : 10;
@@ -1354,13 +1866,16 @@ async function blowCandles() {
   addCoins(s, bonus);
   toast(`🎁 +${bonus} монеток в копилку!`, 2600); audio.coin();
   syncHUD(); saveNow();
+  G.blowing = false;
   showFinale();
 }
 function showFinale() {
   const name = G.state.name;
   finaleTxt.textContent = G.isBirthday
     ? `С днём рождения, ${name}!\nПусть твой мир всегда будет наполнен маленькими чудесами ♡`
-    : `${name}, спасибо, что ты рядом!\nПусть каждый день будет чуть-чуть праздником ♡`;
+    : (G.state.flags.finalParty
+      ? `Праздник на полянке получился самым тёплым на свете!\n${name}, спасибо, что ты рядом ♡`
+      : `${name}, спасибо, что ты рядом!\nПусть каждый день будет чуть-чуть праздником ♡`);
   finaleEl.classList.remove('hidden'); audio.fanfare();
   confetti.burst(new THREE.Vector3(0, 3, 0), { n: 200, up: 6.5, spread: 4 });
   emojis.pop('heart', new THREE.Vector3(0, 2.6, 0), 8);
@@ -1370,13 +1885,15 @@ function onFinaleClose() {
   document.querySelector('[data-action="gift"]').classList.remove('pulse');
   if (!G.isBirthday) W.cake.visible = false;
   hideBubble();
-  G.partyManual = false;
+  G.partyManual = false; G.showAllFriends = false;
   G.phase = 'free'; G.busy = false; G.actionLock = 0;
   syncWorld();
   toast(G.isBirthday ? 'Какой чудесный день рождения! Играем дальше? 🐹' : 'Теперь просто играй и балуй хомячка! 🐹', 2800);
   // return the hamster home from the party table
   if (!G.night) { hammy.root.position.copy(HOME); hammy.root.rotation.y = .4; }
   enterFree();
+  // if a real-birthday or story scene is still pending today, run it now
+  runPendingSlotsOnStart();
 }
 
 // =================== INTRO ===================
@@ -1393,7 +1910,7 @@ async function startGame() {
   audio.setMuted(!!G.state.settings.muted);
   updateSoundIcon();
   trace('audio ok');
-  G.dayT = initialHour(effectiveNow());
+  refreshCalendar();
   syncWeather(); trace('syncWeather'); syncHUD(); trace('syncHUD'); syncWorld(); trace('syncWorld');
   G.state.flags.metIntro = true;
   checkAch(); trace('checkAch');
@@ -1430,46 +1947,76 @@ async function startGame() {
   }
   saveNow();
   hideBubble();
-  if (G.isBirthday && G.state.celebratedOn !== G.todayKey) {
-    await wait(300);
-    celebrate(false);
+  G.actionLock = 0;
+  enterFree();
+  const s = G.state;
+  if (realBdayPending()) {
+    // real-life birthday: friends' greeting scene first, then the party with the cake
+    await wait(300); await realBdayFlow();
+  } else if (G.isBirthday && s.celebratedOn !== G.todayKey) {
+    await wait(300); celebrate(false);
   } else {
-    G.actionLock = 0;
-    enterFree();
-    if (G.visitInfo && G.visitInfo.streakIncreased && G.state.streak > 1) toast(`🔥 Серия дней: ${G.state.streak}!`, 2200);
-    else if (!G.firstMeeting) toast(`С возвращением, ${dear(G.state.name)}! 🐹💗`, 2400);
+    if (G.visitInfo && G.visitInfo.streakIncreased && s.streak > 1) toast(`🔥 Серия дней: ${s.streak}!`, 2200);
+    else if (!G.firstMeeting) toast(`С возвращением, ${dear(s.name)}! 🐹💗`, 2400);
+    runPendingSlotsOnStart();
   }
 }
 
-// =================== NEW DAY ROLLOVER ===================
+// =================== NEW GAME DAY / SLEEP ===================
 function closeAllModals() {
   for (const el of $$('.modal')) el.classList.add('hidden');
   G.modal = null; G.wizardPlot = -1;
 }
-function checkRollover() {
-  if (DATE_OVERRIDE || !G.state) return;
-  const now = new Date(), key = toDayKey(now);
-  if (key === G.todayKey) return;
-  handleNewDay(now);
-}
-function handleNewDay(now) {
-  refreshCalendar(now);
-  const info = processVisit(G.state, G.date, G.weather);
+// advances the save to the next in-game day (the clock has already been moved by sleepClock)
+function handleNewDay() {
+  const s = G.state; if (!s) return null;
+  refreshCalendar();
+  const info = processVisit(s, G.date, G.weather);
   G.visitInfo = info;
-  G.hasLetter = G.state.mailDay !== G.todayKey;
-  if (info.rainWatered > 0) journalAdd(G.state, { ico: '🌧️', text: `Дождик полил ${info.rainWatered} ${plural(info.rainWatered, ['грядку', 'грядки', 'грядок'])} за нас!`, day: G.todayKey });
-  syncWeather(); syncWorld(); syncHUD(); checkAch(); saveNow();
-  if (G.phase === 'free' || G.phase === 'intro') {
-    toast(G.isBirthday ? '🎂 Сегодня твой день рождения!' : `☀️ Новый день · ${formatDateRu(G.date)}`, 3200);
-    if (G.phase === 'free') {
-      if (info.rainWatered > 0) say(rainWaterLine(info.rainWatered), 3200);
-      if (G.isBirthday && G.state.celebratedOn !== G.todayKey) {
-        setTimeout(() => { if (G.phase === 'free') celebrate(false); }, 3200);
-      } else if (info.newQuest && G.state.quest) {
-        setTimeout(() => { if (G.phase === 'free' && !anyOverlayOpen()) say(questIntroLine(G.state.quest, Math.random), 3400); }, 1500);
-      }
-    }
-  }
+  G.hasLetter = s.mailDay !== G.todayKey;
+  if (info.rainWatered > 0) journalAdd(s, { ico: '🌧️', text: `Дождик полил ${info.rainWatered} ${plural(info.rainWatered, ['грядку', 'грядки', 'грядок'])} за нас!`, day: G.todayKey });
+  // the story chapter task replaces the random daily quest on story days
+  ensureStoryQuest();
+  syncWeather(); syncWorld();
+  if (info.newDay && s.streak > 1) journalAdd(s, { ico: '🔥', text: `Новый день вместе! Серия: ${s.streak} ${plural(s.streak, ['день', 'дня', 'дней'])} подряд`, day: G.todayKey });
+  checkAch(); syncHUD(); saveNow();
+  return info;
+}
+let sleeping = false;
+async function doSleep(forced = false) {
+  const s = G.state;
+  if (!s || sleeping) return;
+  if (forced) { if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return; }
+  else if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  sleeping = true;
+  closeAllModals(); hideBubble();
+  G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 6e5;
+  // tuck the hamster into bed
+  if (!s.flags.sawNight) { s.flags.sawNight = true; checkAch(); }
+  hammy.root.position.copy(BEDSPOT); hammy.root.rotation.y = 1.9;
+  hammy.setSad(false); hammy.setAction('sleepy', 0);
+  toast(forced ? '💤 Хэмми засыпает…' : '💤 Спокойной ночи…', 1800);
+  audio.pop();
+  await wait(forced ? 700 : 900);
+  sleepClock(s.clock);
+  s.counters.sleeps = (s.counters.sleeps || 0) + 1;
+  G.dayT = s.clock.mins / 60;
+  // leaving night state silently (updateDayNight will not re-enter morning twice)
+  G.night = false; nightLightsOn = false; document.body.classList.remove('night');
+  handleNewDay();
+  // morning!
+  G.storyBusy = false; G.busy = false; G.actionLock = 0;
+  hammy.root.position.copy(HOME); hammy.root.rotation.y = .4; hammy.setSad(false); hammy.setAction('idle', 0);
+  updateDayNight(0);
+  audio.bell();
+  toast(`☀️ Доброе утро! День ${s.clock.day} · ${formatDateRu(G.date)}`, 2800);
+  say(wakeLine(Math.random), 2400);
+  if (G.visitInfo && G.visitInfo.rainWatered > 0) setTimeout(() => say(rainWaterLine(G.visitInfo.rainWatered), 3000), 2600);
+  syncHUD(); syncWorld();
+  sleeping = false;
+  if (realBdayPending()) { await realBdayFlow(); return; }
+  if (G.isBirthday && s.celebratedOn !== G.todayKey) { await wait(300); celebrate(false); return; }
+  await runStorySlot('morning');
 }
 
 // =================== RAYCAST / CANVAS POINTER ===================
@@ -1507,15 +2054,18 @@ function initEvents() {
     const bday = clampBirthday({ month: Number($('#bday-month').value), day: Number($('#bday-day').value) });
     const now = effectiveNow();
     if (!G.state) {
-      G.state = createState({ name, birthday: bday, now });
+      G.state = createState({ name, birthday: bday, now, baseDate: toDayKey(now) });
       G.awayHours = 0; G.lastLevelIdx = 0;
-      refreshCalendar(now); G.dayT = initialHour(now);
+      applyClockOverrides();
+      refreshCalendar();
       G.visitInfo = processVisit(G.state, G.date, G.weather);
       G.hasLetter = G.state.mailDay !== G.todayKey;
+      ensureStoryQuest();
     } else {
       G.state.name = name; G.state.birthday = bday;
-      refreshCalendar(now);
-      if (HOUR_OVERRIDE == null) G.dayT = initialHour(now);
+      applyClockOverrides();
+      refreshCalendar();
+      ensureStoryQuest();
     }
     syncWeather();
     startGame();
@@ -1544,10 +2094,9 @@ function initEvents() {
     if (G.state) { G.state.settings.muted = next; saveNow(); }
     updateSoundIcon(); audio.pop();
   });
-  $('#daynight-btn').addEventListener('click', () => {
-    if (G.phase !== 'free' || G.busy) return;
-    setDayTarget(G.night ? 9.5 : 21.5, 6); audio.pop();
-    toast(G.night ? '☀️ Разгоняем тучи — утро!' : '🌙 Вечереется…', 1800);
+  $('#sleep-btn').addEventListener('click', () => {
+    if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy) return;
+    doSleep(false);
   });
 
   // menu tiles
@@ -1560,7 +2109,16 @@ function initEvents() {
     else if (m === 'stargame') { closeModal('#menu'); openStarGame(); }
     else if (m === 'party') { closeModal('#menu'); celebrate(true); }
     else if (m === 'settings') openSettings();
+    else if (m === 'kitchen') openKitchen();
+    else if (m === 'gather') openGather();
+    else if (m === 'fish') openFish();
+    else if (m === 'house') openHouse();
+    else if (m === 'decor') openDecor();
+    else if (m === 'album') openAlbum();
+    else if (m === 'sleep') { closeModal('#menu'); doSleep(false); }
   }));
+  // fishing mini-game
+  const fishBtn = $('#fish-btn'); if (fishBtn) fishBtn.addEventListener('click', fishStrike);
 
   // close buttons + backdrop clicks
   $$('[data-close]').forEach(b => b.addEventListener('click', () => {
@@ -1639,12 +2197,11 @@ function tickBody(dt, time) {
   tickN++;
   prof('hammy', () => hammy.update(dt, time));
   prof('world', () => updateWorld(W, time, dt));
-  // lilac contact shadow follows hammy and softens when he hops up
+  // lilac contact shadow follows hammy over rug / lawn / grass
   {
     const hx = hammy.root.position.x, hz = hammy.root.position.z;
-    const onRug = Math.hypot(hx, hz) < 2.55;
     const hop = Math.max(0, hammy.bodyPivot.position.y) * .8;
-    hammyBlob.position.set(hx, onRug ? .585 : .512, hz);
+    hammyBlob.position.set(hx, groundHeightAt(hx, hz) + .012, hz);
     const sc = 1 + hop * .5;
     hammyBlob.scale.set(sc, sc, 1);
     hammyBlob.material.opacity = .38 / (1 + hop * 3.2);
@@ -1655,17 +2212,16 @@ function tickBody(dt, time) {
   prof('camera', () => updateCamera(dt));
   if (G.phase !== 'boot') {
     updateDayNight(dt);
+    updateGameClock(dt);
     updateWander(dt);
     liveStats(dt);
     updateIdle(dt);
   }
   updateStarGame(dt);
+  updateFishGame(dt);
   // periodic UI refresh
   G.hudTimer -= dt;
   if (G.hudTimer <= 0 && G.state) { G.hudTimer = .5; syncHUD(); }
-  // midnight rollover
-  G.rolloverAt -= dt;
-  if (G.rolloverAt <= 0) { G.rolloverAt = 2; checkRollover(); }
   // autosave
   G.autosave -= dt;
   if (G.autosave <= 0) { G.autosave = CONFIG.autosaveMs / 1000; if (G.state && G.phase !== 'boot') saveNow(); }
@@ -1686,24 +2242,19 @@ async function boot() {
   if (loaded) {
     G.state = loaded;
     applyGraphics();
-    const off = DATE_OVERRIDE ? { awayHours: 0 } : applyOffline(loaded, realNow);
-    G.awayHours = off.awayHours;
-    const now = effectiveNow();
-    refreshCalendar(now);
-    G.dayT = initialHour(now);
+    G.awayHours = 0; // no real-time offline decay: the game clock is independent from the wall clock
+    if (loaded.flags.migratedV3) loaded.baseDate = toDayKey(effectiveNow());
+    applyClockOverrides();
+    refreshCalendar();
     G.visitInfo = processVisit(loaded, G.date, G.weather);
     G.hasLetter = loaded.mailDay !== G.todayKey;
     if (G.visitInfo.rainWatered > 0) {
       journalAdd(loaded, { ico: '🌧️', text: `Дождик полил ${G.visitInfo.rainWatered} ${plural(G.visitInfo.rainWatered, ['грядку', 'грядки', 'грядок'])} за нас!`, day: G.todayKey });
     }
-    if (G.visitInfo.newDay && loaded.streak > 1 && !G.visitInfo.streakBroken) {
-      journalAdd(loaded, { ico: '🔥', text: `Новый день вместе! Серия: ${loaded.streak} ${plural(loaded.streak, ['день', 'дня', 'дней'])} подряд`, day: G.todayKey });
-    }
+    ensureStoryQuest();
     G.lastLevelIdx = levelFor(loaded.stats.love).idx;
   } else {
-    const now = effectiveNow();
-    refreshCalendar(now);
-    G.dayT = initialHour(now);
+    refreshCalendar();
   }
   G.autosave = CONFIG.autosaveMs / 1000;
   syncWeather(); syncWorld();
@@ -1728,15 +2279,33 @@ async function boot() {
 
 // =================== DEBUG / TEST HOOK (?debug) ===================
 if (DEBUG) {
+  const debugAdvance = mins => {
+    const s = G.state; if (!s) return null;
+    const c = s.clock, prev = c.mins, prevDay = c.day;
+    advanceGameMinutes(c, mins);
+    G.dayT = c.mins / 60;
+    processClockStep(prev, prevDay);
+    updateDayNight(0); syncHUD();
+    return { ...c };
+  };
   window.__hammy = {
-    G, W, hammy, audio, SG, camera, scene, renderer,
+    G, W, hammy, audio, SG, camera, scene, renderer, vn, CAM,
     get state() { return G.state; },
-    saveNow, syncHUD, syncWorld, syncWeather, refreshCalendar, buildCtx, handleNewDay, checkRollover,
+    get clock() { return G.state ? G.state.clock : null; },
+    get phase() { return G.phase; },
+    get storyState() { return G.state ? G.state.story : null; },
+    saveNow, syncHUD, syncWorld, syncWeather, refreshCalendar, buildCtx, handleNewDay, doSleep,
+    advanceGameMinutes: debugAdvance, updateGameClock, processClockStep, applyClockOverrides,
+    openVNScene, runStorySlot, runPendingSlotsOnStart, realBdayFlow,
+    async showScene(scene) { G.storyBusy = true; try { return await openVNScene(scene); } finally { G.storyBusy = false; } },
+    async runSlot(slot, opts) { return runStorySlot(slot, opts); },
     openMenu, openGarden, openShop, openBag, openJournal, openSettings, saveSettings,
+    openKitchen, doCook, openGather, doGather, openFish, startFishRound, fishStrike, stopFishing,
+    openHouse, setHouse, buyHouse, openDecor, buyDecor, openAlbum, renderAlbum,
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,
     feedItem, doPet, doPlay, doGift, doBrush, doPhoto, doHarvest, doWater, doWaterAll,
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
-    checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget,
+    checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget, updateDayNight,
     pickHamsterAt(x, y) { return rayHits(hammy.root, { clientX: x, clientY: y }); },
     renderFrame() { const t = performance.now(); renderer.render(scene, camera); return performance.now() - t; },
   };

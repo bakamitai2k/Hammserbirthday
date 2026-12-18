@@ -31,6 +31,7 @@ export const CROPS = {
 };
 
 export const CROP_IDS = Object.keys(CROPS);
+export const SHOP_SEEDS = CROP_IDS.map(id => 'seed_' + id);
 
 // ---------- treats (bought in the shop) ----------
 export const TREATS = {
@@ -60,9 +61,42 @@ for (const c of Object.values(CROPS)) {
 for (const t of Object.values(TREATS)) {
   ITEMS[t.id] = { ...t, kind: 'treat', sellable: true, feedable: true };
 }
-export const SHOP_SEEDS = CROP_IDS.map(id => 'seed_' + id);
+// ---------- extras: gathered, fished, cooked, fish ----------
+export const EXTRAS = {
+  fish:      { id: 'fish', name: 'Свежая рыбка', ico: '🐟', kind: 'fish', price: 0, sell: 6, food: 20, love: 6, mood: 8, desc: 'Поймана на пруду. Хомячок будет в восторге!', eatLines: ['Рыбка! Настоящая, с пруда! 🐟', 'Ммм, свеженькая! Спасибо!'] },
+  goldfish:  { id: 'goldfish', name: 'Золотая рыбка', ico: '🐠', kind: 'fish', price: 0, sell: 18, food: 26, love: 10, mood: 16, desc: 'Редкая золотая рыбка. Говорят, приносит удачу.', eatLines: ['Золотая рыбка! Какая красивая… и вкусная! ✨'] },
+  berry:     { id: 'berry', name: 'Лесная ягодка', ico: '🫐', kind: 'gather', price: 0, sell: 2, food: 12, love: 3, mood: 4, desc: 'Собрана на полянке. Пригодится для варенья.', eatLines: ['Ягодка! Сладкая! 🫐'] },
+  mushroom:  { id: 'mushroom', name: 'Грибочек', ico: '🍄', kind: 'gather', price: 0, sell: 3, food: 14, love: 2, mood: 5, desc: 'Крепкий лесной грибочек. Для пирога — самое то!', eatLines: ['Грибочек! Хрум! 🍄'] },
+  clover:    { id: 'clover', name: 'Клевер', ico: '🍀', kind: 'gather', price: 0, sell: 2, food: 6, love: 4, mood: 6, desc: 'Четырёхлистный клевер на удачу.', eatLines: ['Клевер! Теперь мне точно повезёт! 🍀'] },
+  jam:       { id: 'jam', name: 'Клубничное варенье', ico: '🍯', kind: 'cooked', price: 0, sell: 14, food: 26, love: 9, mood: 12, desc: 'Домашнее варенье из клубники и лесных ягод.', eatLines: ['Варенье! Целая баночка! 🍯💗', 'Так вкусно, что усики облизываю!'] },
+  salad:     { id: 'salad', name: 'Морковный салат', ico: '🥗', kind: 'cooked', price: 0, sell: 12, food: 24, love: 6, mood: 8, desc: 'Хрустящий салатик из морковки и клевера.', eatLines: ['Хрум-хрум! Салатик! 🥗'] },
+  pie:       { id: 'pie', name: 'Медовый пирог', ico: '🥧', kind: 'cooked', price: 0, sell: 20, food: 36, love: 12, mood: 16, desc: 'Тёплый пирог с мёдом и грибочками. Почти как у Миши!', eatLines: ['Пирог! Тёплый, румяный… почти как мёд! 🥧'] },
+};
+for (const it of Object.values(EXTRAS)) ITEMS[it.id] = { ...it, sellable: true, feedable: true };
 export const SHOP_TREATS = TREAT_IDS;
-export const FOOD_IDS = [...CROP_IDS, ...TREAT_IDS];
+export const FOOD_IDS = [...CROP_IDS, ...TREAT_IDS, ...Object.keys(EXTRAS)];
+
+export const COOK_RECIPES = [
+  { id: 'jam', out: 'jam', need: { strawberry: 2, berry: 1 }, ico: '🍯', name: 'Клубничное варенье', note: '2 клубнички + 1 лесная ягодка' },
+  { id: 'salad', out: 'salad', need: { carrot: 2, clover: 1 }, ico: '🥗', name: 'Морковный салат', note: '2 морковки + 1 клевер' },
+  { id: 'pie', out: 'pie', need: { sunflower: 1, cookie: 1, mushroom: 1 }, ico: '🥧', name: 'Медовый пирог', note: '1 подсолнух + 1 печенье + 1 грибочек' },
+];
+
+export const GATHER_SPOTS = [
+  { id: 'berry', item: 'berry', ico: '🫐', name: 'Ягодная полянка', min: 1, max: 2 },
+  { id: 'mushroom', item: 'mushroom', ico: '🍄', name: 'Грибная опушка', min: 1, max: 2 },
+  { id: 'clover', item: 'clover', ico: '🍀', name: 'Клеверный лужок', min: 1, max: 2 },
+];
+
+export const DECOR_SHOP = [
+  { id: 'lantern', name: 'Уютный фонарик', ico: '🏮', price: 14, desc: 'Тёплый огонёк на полянке (до 4 шт.)', max: 4 },
+  { id: 'flowerbed', name: 'Клумба с цветами', ico: '🌷', price: 12, desc: 'Пастельные цветочки для уюта (до 4 шт.)', max: 4 },
+];
+
+export const HOUSE_SHOP = {
+  id: 'house_strawberry', name: 'Клубничный домик', ico: '🍓', price: 80,
+  desc: 'Сладкий розовый домик с зелёной крышей и ягодками. Второй домик на выбор!',
+};
 
 export function item(id) { return ITEMS[id] || null; }
 export function seedIdFor(cropId) { return 'seed_' + cropId; }
@@ -122,6 +156,11 @@ export const ACHIEVEMENTS = [
   { id: 'quest3', ico: '📜', t: 'Верный помощник', d: 'Выполнить 3 просьбы хомячка', test: s => s.counters.quests >= 3 },
   { id: 'mail5', ico: '📮', t: 'Читатель писем', d: 'Получить 5 писем из почтового ящика', test: s => s.counters.letters >= 5 },
   { id: 'soul', ico: '👑', t: 'Родная душа', d: 'Стать хомячку родной душой (любовь 80+)', test: s => s.stats.love >= 80 },
+  { id: 'story', ico: '📖', t: 'Целая история', d: 'Пройти все 10 дней истории', test: s => !!s.flags.storyDone },
+  { id: 'cook', ico: '🍳', t: 'Юный повар', d: 'Приготовить первое угощение', test: s => (s.counters.cook || 0) >= 1 },
+  { id: 'fish', ico: '🎣', t: 'Терпеливый рыбак', d: 'Поймать рыбку на пруду', test: s => (s.counters.fish || 0) >= 1 },
+  { id: 'gather', ico: '🧺', t: 'Лесной собиратель', d: 'Собрать дары полянки', test: s => (s.counters.gather || 0) >= 1 },
+  { id: 'decor', ico: '🏮', t: 'Уютный декоратор', d: 'Украсить полянку', test: s => (s.counters.decor || 0) >= 1 },
 ];
 
 // ---------- daily quest templates ----------
@@ -142,4 +181,4 @@ export const QUEST_POOL = [
 // ---------- starting inventory / constants ----------
 export const START_INV = { seed_strawberry: 2, seed_carrot: 1, strawberry: 1, cookie: 1 };
 export const START_COINS = 20;
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
