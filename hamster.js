@@ -10,7 +10,7 @@ const C = {
 };
 
 function mat(color,{rough=.85,metal=0,flatShading=false,transparent=false,opacity=1}={}){
-  return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal,flatShading,transparent,opacity});
+  return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal,flatShading,transparent,opacity,envMapIntensity:rough<.55?1.15:.62});
 }
 
 // squish a geometry to toy proportions
@@ -109,6 +109,28 @@ export function buildHamster(){
     f.position.set(x,.07,.28); f.castShadow=true; return f;
   }
   const footL=makeFoot(-.22),footR=makeFoot(.22); bodyPivot.add(footL,footR);
+
+  // ---------- TAIL pom-pom ----------
+  const tail=new THREE.Mesh(squish(new THREE.SphereGeometry(.115,16,12),1,1,1),mat(C.cream,{rough:.95}));
+  tail.position.set(0,.42,-.6); tail.castShadow=true; bodyPivot.add(tail);
+
+  // ---------- ACCESSORIES (toggled by season / birthday) ----------
+  // cozy knitted scarf
+  const scarf=new THREE.Group(); scarf.visible=false; bodyPivot.add(scarf);
+  const scarfMat=mat(0xf27f90,{rough:.92});
+  const scarfWrap=new THREE.Mesh(new THREE.TorusGeometry(.39,.095,12,28),scarfMat);
+  scarfWrap.rotation.x=Math.PI/2; scarfWrap.scale.set(1,1,.85); scarfWrap.position.set(0,1.12,0); scarfWrap.castShadow=true; scarf.add(scarfWrap);
+  const scarfEnd=new THREE.Group(); scarfEnd.position.set(.22,1.07,.34); scarfEnd.rotation.set(.18,0,.14); scarf.add(scarfEnd);
+  const flap=new THREE.Mesh(new THREE.BoxGeometry(.17,.36,.055),scarfMat); flap.position.y=-.18; flap.castShadow=true; scarfEnd.add(flap);
+  const flapTip=new THREE.Mesh(new THREE.BoxGeometry(.18,.065,.06),mat(0xfff1e0,{rough:.95})); flapTip.position.y=-.36; scarfEnd.add(flapTip);
+  const flapStripe=new THREE.Mesh(new THREE.BoxGeometry(.175,.035,.06),mat(0xfff1e0,{rough:.95})); flapStripe.position.y=-.16; scarfEnd.add(flapStripe);
+  // pastel striped party hat
+  const hat=new THREE.Group(); hat.visible=false; hat.position.set(0,.44,-.02); hat.rotation.set(-.06,0,.16); head.add(hat);
+  const hatCone=new THREE.Mesh(new THREE.ConeGeometry(.25,.48,24),mat(0x8fd9d2,{rough:.7})); hatCone.position.y=.24; hatCone.castShadow=true; hat.add(hatCone);
+  const hatBrim=new THREE.Mesh(new THREE.TorusGeometry(.25,.04,10,26),mat(0xfff1e0,{rough:.8})); hatBrim.rotation.x=Math.PI/2; hatBrim.position.y=.01; hat.add(hatBrim);
+  const hatStr1=new THREE.Mesh(new THREE.TorusGeometry(.165,.03,10,24),mat(0xfff1e0,{rough:.8})); hatStr1.rotation.x=Math.PI/2; hatStr1.position.y=.14; hat.add(hatStr1);
+  const hatStr2=new THREE.Mesh(new THREE.TorusGeometry(.095,.026,10,22),mat(0xffc3d4,{rough:.8})); hatStr2.rotation.x=Math.PI/2; hatStr2.position.y=.31; hat.add(hatStr2);
+  const hatPom=new THREE.Mesh(new THREE.SphereGeometry(.075,14,12),mat(0xffd166,{rough:.8})); hatPom.position.y=.52; hatPom.castShadow=true; hat.add(hatPom);
 
   // ---------- FLUFF: shell + tufts ----------
   // fur-tuft sprite texture — small, soft, subtle (no big white blobs)
@@ -247,6 +269,15 @@ export function buildHamster(){
     }
     if(S.action!=='eat'){cheekL.scale.setScalar(1);cheekR.scale.setScalar(1);}
 
+    // playful ear twitch when relaxing + pom-pom tail wiggle
+    if(S.action==='idle'&&!S.sad){
+      const tw=Math.pow(Math.max(0,Math.sin(time*1.13+.4)),14);
+      earL.rotation.z-=.22*tw; earR.rotation.z+=.3*tw; earL.rotation.x=.16*tw;
+    }
+    tail.rotation.x=-.25+Math.sin(time*4.6)*.14;
+    tail.position.y=.42+Math.sin(time*4.6)*.012;
+    tail.rotation.z=Math.sin(time*2.3)*.1;
+
     // ---- finish action
     if(S.dur&&S.t>=S.dur){const n=S.next;setAction(n,0);}
 
@@ -291,7 +322,13 @@ export function buildHamster(){
     x.fillStyle='rgba(150,130,220,.9)';x.fillText('z',36,34);return new THREE.CanvasTexture(c);})();
   const zzz=[];for(let i=0;i<3;i++){const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:zTex,transparent:true,depthWrite:false,opacity:0}));sp.scale.setScalar(.01);root.add(sp);zzz.push(sp);}
 
-  const api={root,bodyPivot,head,setAction,setSad,update,lookAt,state:S,sleeping:false,
+  function setAccessory(a){
+    if(!a)return;
+    if(a.scarf!=null)scarf.visible=!!a.scarf;
+    if(a.hat!=null)hat.visible=!!a.hat;
+  }
+
+  const api={root,bodyPivot,head,setAction,setSad,update,lookAt,setAccessory,state:S,sleeping:false,
     get action(){return S.action;}};
   return api;
 }

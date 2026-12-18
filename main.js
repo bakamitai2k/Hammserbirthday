@@ -1,7 +1,8 @@
 // ============ Hammy's Birthday World — orchestration ============
 import * as THREE from 'three';
 import { buildHamster } from './hamster.js';
-import { buildWorld, updateWorld, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual } from './world.js';
+import { buildWorld, updateWorld, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow } from './world.js';
+import { sampleAtmosphere } from './atmosphere.js';
 import { AudioKit } from './audio.js';
 import { CONFIG } from './config.js';
 import { clamp, lerp, ease, capName, rand01, dear } from './util.js';
@@ -43,6 +44,7 @@ const STORAGE = (() => { try { const k = '__hammy_test__'; localStorage.setItem(
 const canvas = $('#scene'), loaderEl = $('#loader'), startEl = $('#start'), hudEl = $('#hud');
 const bubbleEl = $('#bubble'), bubbleTxt = $('#bubble-text'), toastEl = $('#toast');
 const finaleEl = $('#finale'), finaleTxt = $('#finale-text');
+const vignetteEl = $('#vignette');
 
 // ---------- URL params (previews & tests) ----------
 const PARAMS = new URLSearchParams(location.search);
@@ -65,7 +67,7 @@ const G = {
   awayHours: 0, firstMeeting: false, visitInfo: null,
   becameNight: false, partyManual: false,
   chatTimer: 22, hudTimer: 0, rolloverAt: 0, decayAcc: 0,
-  lastLevelIdx: 0, wizardPlot: -1,
+  lastLevelIdx: 0, wizardPlot: -1, setQ: null,
   hasLetter: false, letterReward: null,
   sg: { running: false, score: 0, coins: 0, caught: 0, timeLeft: 20, spawnT: 0, stars: [], combo: 0, startedAt: 0 },
 };
@@ -111,9 +113,43 @@ const renderer = NO_RENDER ? {
 renderer.setPixelRatio(LITE ? 1 : Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = !LITE && !NO_RENDER; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.06;
+
+// ---------- soft pastel environment map (PMREM) for glossy highlights ----------
+// Built procedurally from a gradient dome + two soft "light cards" — no external assets.
+// Skipped in ?lite / ?norender (software-GL previews & e2e) to keep them fast.
+let envDay = null, envNight = null, envMode = null;
+if (!NO_RENDER && !LITE) {
+  try {
+    const pm = new THREE.PMREMGenerator(renderer);
+    const mkEnv = (top, bottom, warm, cool) => {
+      const s = new THREE.Scene();
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: { uTop: { value: new THREE.Color(top) }, uBot: { value: new THREE.Color(bottom) } },
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'varying vec3 vP; uniform vec3 uTop; uniform vec3 uBot; void main(){ float k = smoothstep(-0.6, 0.7, normalize(vP).y); gl_FragColor = vec4(mix(uBot, uTop, k), 1.0); }',
+      });
+      s.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 16), mat));
+      const card = (color, mul, pos, size) => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(mul), side: THREE.DoubleSide }));
+        m.position.set(pos[0], pos[1], pos[2]); m.lookAt(0, 0, 0); s.add(m);
+      };
+      card(warm, 3.0, [5, 6, 4], 4.5);
+      card(cool, 1.3, [-6, 3, -3], 3.5);
+      card(0xffffff, 2.0, [2, 9, -2], 3);
+      const rt = pm.fromScene(s, .03);
+      s.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+      return rt.texture;
+    };
+    envDay = mkEnv(0xbfe4ff, 0xfff1e6, 0xfff0d0, 0xd9ecff);
+    envNight = mkEnv(0x2c3a78, 0x5a5f9a, 0xbfd0ff, 0x9a8fe0);
+    pm.dispose();
+  } catch (e) { envDay = envNight = null; }
+}
 
 const scene = new THREE.Scene();
+scene.environment = envDay;
 scene.background = new THREE.Color(0xffe9f2);
 scene.fog = new THREE.Fog(0xffe9f2, 24, 48);
 
@@ -126,9 +162,11 @@ const hemi = new THREE.HemisphereLight(0xfff4e0, 0xf7cfe0, .85); scene.add(hemi)
 const sun = new THREE.DirectionalLight(0xffe6b8, 2.1); sun.position.set(6, 10, 4);
 sun.castShadow = !LITE; sun.shadow.mapSize.set(LITE ? 512 : 2048, LITE ? 512 : 2048);
 sun.shadow.camera.left = -10; sun.shadow.camera.right = 10; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -10;
-sun.shadow.camera.near = 1; sun.shadow.camera.far = 32; sun.shadow.bias = -.0006; sun.shadow.radius = 5;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 40; sun.shadow.bias = -.0005; sun.shadow.normalBias = .02; sun.shadow.radius = 4;
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0xcfe4ff, .5); fill.position.set(-6, 5, -4); scene.add(fill);
+// pastel rim light from behind: separates hammy and props from the background
+const rim = new THREE.DirectionalLight(0xffd9ea, .42); rim.position.set(-7, 5, -6); scene.add(rim);
 // soft sun shaft plane
 (() => {
   const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
@@ -145,6 +183,9 @@ const particles = buildParticles(150); scene.add(particles);
 const confetti = new Confetti(scene, 340);
 const emojis = new EmojiRain(scene);
 const weatherFX = new WeatherFX(scene);
+// soft contact shadow under hammy (follows him over rug/grass)
+const hammyBlob = makeBlobShadow(1.6, 1.35, .38);
+hammyBlob.position.set(HOME.x, .585, HOME.z); scene.add(hammyBlob);
 
 // ---------- gradient sky dome + stars + moon ----------
 const skyMat = new THREE.ShaderMaterial({
@@ -201,6 +242,17 @@ function buildGiftMini() {
 }
 const strawberry = makeStrawberry(); strawberry.visible = false; scene.add(strawberry);
 const ball = makeBall(); ball.visible = false; scene.add(ball);
+// collect standard materials once so we can dial their env-map sheen with the time of day
+const envMats = [];
+{
+  const seen = new Set();
+  scene.traverse(o => {
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of ms) if (m && m.isMeshStandardMaterial && !seen.has(m)) {
+      seen.add(m); envMats.push({ m, base: m.envMapIntensity != null ? m.envMapIntensity : 1 });
+    }
+  });
+}
 
 // tiny emoji sprite used for flying food / hearts
 const emojiTexCache = {};
@@ -238,7 +290,9 @@ addEventListener('pointermove', e => { CAM.mouseX = (e.clientX / innerWidth - .5
 const _camT = new THREE.Vector3();
 function updateCamera(dt) {
   CAM.zoom = lerp(CAM.zoom, CAM.zoomTarget, 1 - Math.pow(.002, dt));
-  const px = CAM.base.x + CAM.mouseX * .8, py = CAM.base.y - CAM.mouseY * .45, pz = CAM.base.z + CAM.mouseX * .35;
+  // gentle idle "breathing" drift so the diorama never feels frozen
+  const t = performance.now(), sway = Math.sin(t * .00042), sway2 = Math.cos(t * .00029);
+  const px = CAM.base.x + CAM.mouseX * .8 + sway2 * .09, py = CAM.base.y - CAM.mouseY * .45 + sway * .07, pz = CAM.base.z + CAM.mouseX * .35 + sway * .06;
   _camT.set(px, py, pz).sub(CAM.look).multiplyScalar(1 / CAM.zoom).add(CAM.look);
   camera.position.lerp(_camT, 1 - Math.pow(.0001, dt));
   camera.lookAt(CAM.look);
@@ -369,12 +423,16 @@ function syncWorld() {
       const gi = growthInfo(p, G.todayIdx);
       setPlotVisual(gPlots[i], p.crop, gi ? gi.stage : 0);
       gPlots[i].watered = isWateredOn(p, G.todayKey);
+      gPlots[i].droplets.visible = !!gPlots[i].watered && !!p;
     } else {
       setPlotVisual(gPlots[i], null, -1);
       gPlots[i].watered = false;
+      gPlots[i].droplets.visible = false;
     }
   }
   W.mailbox.userData.hasLetter = !!G.hasLetter;
+  if (W.drift) W.drift.setSeason(G.season);
+  hammy.setAccessory({ scarf: G.season === 'winter' || G.weather === 'snow', hat: G.isBirthday || G.phase === 'celebrate' });
   const party = G.phase === 'celebrate' || G.isBirthday;
   W.balloonCluster.visible = party;
   for (const b of W.balloons) b.scale.setScalar(party ? 1 : .0001);
@@ -1042,7 +1100,27 @@ function openSettings() {
   const s = G.state;
   $('#set-name').value = s.name || '';
   setBdaySelects($('#set-day'), $('#set-month'), s.birthday);
+  G.setQ = s.settings.quality || (LITE ? 'low' : 'high');
+  $$('#set-quality [data-q]').forEach(b => b.classList.toggle('on', b.dataset.q === G.setQ));
   openModal('#settings-panel');
+}
+// "Уютная" vs "Лёгкая" graphics: pixel ratio + dynamic shadows (applied when settings are saved)
+function applyGraphics() {
+  if (NO_RENDER || LITE || !G.state) return;
+  const low = (G.state.settings.quality || 'high') === 'low';
+  renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio || 1, 2));
+  renderer.setSize(innerWidth, innerHeight, false);
+  const wantShadow = !low;
+  if (sun.castShadow !== wantShadow) {
+    sun.castShadow = wantShadow;
+    renderer.shadowMap.needsUpdate = true;
+    scene.traverse(o => {
+      if (!o.material) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of ms) if (m) m.needsUpdate = true;
+    });
+  }
+  G.qLow = low;
 }
 function saveSettings() {
   const s = G.state;
@@ -1050,6 +1128,8 @@ function saveSettings() {
   const month = Number($('#set-month').value) || s.birthday.month;
   const day = Number($('#set-day').value) || s.birthday.day;
   s.name = name; s.birthday = clampBirthday({ month, day });
+  s.settings.quality = G.setQ || s.settings.quality || 'high';
+  applyGraphics();
   refreshCalendar(effectiveNow());
   saveNow(); syncHUD();
   closeModal('#settings-panel');
@@ -1066,12 +1146,8 @@ function openMenu() {
 }
 
 // =================== DAY / NIGHT ===================
-const SKY = { day: new THREE.Color(0xffe9f2), dusk: new THREE.Color(0xf7c3b8), night: new THREE.Color(0x46517e) };
-const SKYT = { day: new THREE.Color(0x9ed3ff), dusk: new THREE.Color(0xff9fb4), night: new THREE.Color(0x1c2650) };
-const GLOOM_TOP_DAY = new THREE.Color(0x93a2c2), GLOOM_TOP_NIGHT = new THREE.Color(0x2a3358);
-const GLOOM_BOT_DAY = new THREE.Color(0xd9d6e2), GLOOM_BOT_NIGHT = new THREE.Color(0x404a70);
-const _hb = new THREE.Color(), _ht = new THREE.Color(), _gc = new THREE.Color();
-let nightLightsOn = false, dayTween = null;
+const _sunDir = new THREE.Vector3();
+let nightLightsOn = false, dayTween = null, vignetteLast = -1;
 
 function enterNight(silent = false) {
   const s = G.state; if (!s) return;
@@ -1092,34 +1168,62 @@ function enterFree() {
   syncWorld(); syncHUD();
 }
 
+// Applies the soft pastel time-of-day palette (see atmosphere.js):
+// sky / fog colours, tinted hemisphere + sun + fill lights, sun direction, exposure, env sheen.
 function updateDayNight(dt) {
   if (dayTween) { dayTween.t += dt; const p = Math.min(1, dayTween.t / dayTween.dur); G.dayT = (dayTween.from + dayTween.delta * ease(p)) % 24; if (p >= 1) dayTween = null; }
-  const h = G.dayT;
-  const day = clamp((h - 6.5) / 1.5, 0, 1) * (1 - clamp((h - 19) / 1.5, 0, 1));
-  const gloom = G.weather === 'rain' ? .42 : G.weather === 'cloudy' ? .24 : G.weather === 'snow' ? .16 : 0;
-  hemi.intensity = .18 + .7 * day; sun.intensity = (.25 + 1.9 * day) * (1 - gloom * .55); fill.intensity = .14 + .38 * day;
-  if (day > .5) { _hb.copy(SKY.dusk).lerp(SKY.day, (day - .5) * 2); _ht.copy(SKYT.dusk).lerp(SKYT.day, (day - .5) * 2); }
-  else { _hb.copy(SKY.night).lerp(SKY.dusk, day * 2); _ht.copy(SKYT.night).lerp(SKYT.dusk, day * 2); }
-  if (gloom > 0) {
-    _gc.copy(day > .4 ? GLOOM_TOP_DAY : GLOOM_TOP_NIGHT); _ht.lerp(_gc, gloom * (day > .4 ? 1 : .6));
-    _gc.copy(day > .4 ? GLOOM_BOT_DAY : GLOOM_BOT_NIGHT); _hb.lerp(_gc, gloom * (day > .4 ? 1 : .6));
-  }
-  skyMat.uniforms.uTop.value.copy(_ht); skyMat.uniforms.uBottom.value.copy(_hb);
-  scene.background.copy(_hb); scene.fog.color.copy(_hb);
-  const nf = clamp(1 - day * 1.7, 0, 1);
+  const P = sampleAtmosphere(G.dayT, G.weather);
+  const day = P.daylight, nf = P.stars;
+
+  // sky dome, background, fog
+  skyMat.uniforms.uTop.value.setHex(P.top); skyMat.uniforms.uBottom.value.setHex(P.bot);
+  scene.background.setHex(P.bot);
+  scene.fog.color.setHex(P.fog); scene.fog.near = P.fogNear; scene.fog.far = P.fogFar;
+
+  // lights: pastel hemisphere + warm sun with an arc across the sky + cool fill
+  hemi.color.setHex(P.sky); hemi.groundColor.setHex(P.gnd); hemi.intensity = P.hemi * .86;
+  sun.color.setHex(P.sun); sun.intensity = P.sunI * 1.05;
+  const elev = lerp(.22, 1.12, P.el), hz = Math.cos(elev) * 15;
+  _sunDir.set(Math.cos(P.az) * hz, Math.sin(elev) * 15 + 1.2, Math.sin(P.az) * hz);
+  sun.position.copy(_sunDir);
+  fill.color.setHex(P.fill); fill.intensity = P.fillI * .85;
+  rim.intensity = .14 + .4 * day;
+  renderer.toneMappingExposure = P.exp * .97;
+
+  // environment sheen follows daylight (day map / night map + intensity)
+  const envKey = P.night ? 'night' : 'day';
+  if (envKey !== envMode && envDay && envNight) { envMode = envKey; scene.environment = P.night ? envNight : envDay; }
+  // env sheen: authored base values are tuned for the bright day map, night is a bit dimmer
+  const envK = P.env / .72;
+  for (const { m, base } of envMats) m.envMapIntensity = base * envK;
+
   stars.material.opacity = nf * (.72 + .28 * Math.sin(performance.now() / 430));
   moon.material.opacity = nf * .95;
   particles.material.uniforms.uTint.value.setHex(day > .4 ? 0xfff3d6 : 0xbcc8ff);
   W._night = nf;
+  // far clouds & pond pick up the same pastel mood (keeps shader/basic materials from glowing at night)
+  if (W.clouds) {
+    const cc = P.night ? 0x8a92c9 : (day > .55 ? 0xffffff : (day > .25 ? 0xffe6dc : 0xc4b8e4));
+    const gloomy = G.weather === 'rain' || G.weather === 'cloudy' || G.weather === 'snow';
+    for (const c of W.clouds) { c.material.color.setHex(cc); c.material.opacity = c.userData.op * (gloomy ? 1 : (P.night ? .55 : 1)); }
+  }
+  if (W.pond && W.pond.userData.waterMat) {
+    const u = W.pond.userData.waterMat.uniforms, dm = .34 + .66 * day;
+    u.uA.value.setHex(0xa9e7f4).multiplyScalar(dm); u.uB.value.setHex(0x82d1ee).multiplyScalar(dm);
+    u.uHi.value.setHex(day > .35 ? 0xffffff : 0xbfc8ff).multiplyScalar(.2 + .8 * day);
+  }
+  if (W.drift) W.drift.setDay(day);
+  for (const p of (W.puddles || [])) p.material.color.setHex(day > .35 ? 0xb9e2f6 : 0x6776b4);
+  if (vignetteEl) { const v = Math.round((.55 + .4 * nf) * 20) / 20; if (v !== vignetteLast) { vignetteLast = v; vignetteEl.style.opacity = v; } }
+
   const wantNight = day < .35;
   if (wantNight !== nightLightsOn) {
     nightLightsOn = wantNight;
-    for (const l of W.lanterns) l.userData.light.intensity = wantNight ? 1.6 : .7;
-    if (W.lights) for (const b of W.lights.userData.bulbs) b.m.color.setHex(wantNight ? 0xfff2c4 : 0xffffff);
     if (audio.ctx) audio.setRain(G.weather === 'rain' && !wantNight);
   }
   if (wantNight !== G.night) {
     G.night = wantNight;
+    document.body.classList.toggle('night', wantNight);
     $('#daynight-btn').textContent = wantNight ? '☀️' : '🌙';
     if (G.phase === 'free') { if (wantNight) enterNight(); else enterMorning(); }
   }
@@ -1228,6 +1332,7 @@ async function blowCandles() {
     await tween(.35, t => { c.userData.flame.scale.setScalar(Math.max(.0001, 1 - t)); c.userData.glow.intensity = .9 * (1 - t); });
   }
   for (const c of W.cake.userData.candles) { c.userData.on = false; c.userData.flame.scale.setScalar(.0001); c.userData.glow.intensity = 0; }
+  emojis.pop('smoke', new THREE.Vector3(0, 2.25, -3.1), 6);
   confetti.burst(new THREE.Vector3(0, 2.6, -3.1), { n: 180, up: 7, spread: 5 }); audio.confetti(); audio.fanfare();
   emojis.pop('heart', new THREE.Vector3(0, 2.4, -3.1), 10); emojis.pop('star', new THREE.Vector3(0, 2.4, -3.1), 10);
   hammy.setAction('dance', 3.2, 'idle');
@@ -1267,6 +1372,7 @@ function onFinaleClose() {
   hideBubble();
   G.partyManual = false;
   G.phase = 'free'; G.busy = false; G.actionLock = 0;
+  syncWorld();
   toast(G.isBirthday ? 'Какой чудесный день рождения! Играем дальше? 🐹' : 'Теперь просто играй и балуй хомячка! 🐹', 2800);
   // return the hamster home from the party table
   if (!G.night) { hammy.root.position.copy(HOME); hammy.root.rotation.y = .4; }
@@ -1383,6 +1489,11 @@ canvas.addEventListener('pointermove', e => {
   if (G.phase === 'free' && !G.night && rayHits(hammy.root, e)) {
     const s = hamsterScreen(); hammy.lookAt((e.clientX - s.x) / 160, (s.y - e.clientY) / 160);
   }
+  // hover affordance: pointer cursor over everything clickable in the diorama
+  if (G.phase === 'free' && !anyOverlayOpen() && !G.busy) {
+    const hit = rayHits(hammy.root, e) || (W.mailbox && rayHits(W.mailbox, e)) || (W.garden && rayHits(W.garden, e));
+    if (canvas.style.cursor !== (hit ? 'pointer' : '')) canvas.style.cursor = hit ? 'pointer' : '';
+  } else if (canvas.style.cursor) canvas.style.cursor = '';
 });
 
 // =================== UI EVENT BINDINGS ===================
@@ -1489,6 +1600,11 @@ function initEvents() {
   // settings
   $('#set-month').addEventListener('change', () => fillDaySelect($('#set-day'), $('#set-month').value, $('#set-day').value));
   $('#set-save').addEventListener('click', saveSettings);
+  $$('#set-quality [data-q]').forEach(b => b.addEventListener('click', () => {
+    G.setQ = b.dataset.q;
+    $$('#set-quality [data-q]').forEach(x => x.classList.toggle('on', x.dataset.q === G.setQ));
+    audio.pop();
+  }));
   $('#set-reset').addEventListener('click', () => {
     if (confirm('Точно сбросить весь прогресс? Хэмми немного расстроится…')) { clearState(STORAGE); try { sessionStorage.removeItem('__hammy'); } catch (e) {} location.reload(); }
   });
@@ -1523,6 +1639,16 @@ function tickBody(dt, time) {
   tickN++;
   prof('hammy', () => hammy.update(dt, time));
   prof('world', () => updateWorld(W, time, dt));
+  // lilac contact shadow follows hammy and softens when he hops up
+  {
+    const hx = hammy.root.position.x, hz = hammy.root.position.z;
+    const onRug = Math.hypot(hx, hz) < 2.55;
+    const hop = Math.max(0, hammy.bodyPivot.position.y) * .8;
+    hammyBlob.position.set(hx, onRug ? .585 : .512, hz);
+    const sc = 1 + hop * .5;
+    hammyBlob.scale.set(sc, sc, 1);
+    hammyBlob.material.opacity = .38 / (1 + hop * 3.2);
+  }
   prof('weather', () => weatherFX.update(dt, time));
   particles.material.uniforms.uTime.value = time;
   prof('fx', () => { confetti.update(dt); emojis.update(dt); });
@@ -1559,6 +1685,7 @@ async function boot() {
   const loaded = loadState(STORAGE, realNow);
   if (loaded) {
     G.state = loaded;
+    applyGraphics();
     const off = DATE_OVERRIDE ? { awayHours: 0 } : applyOffline(loaded, realNow);
     G.awayHours = off.awayHours;
     const now = effectiveNow();

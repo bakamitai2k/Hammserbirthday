@@ -14,6 +14,7 @@
 
 <!-- ===== 3D canvas ===== -->
 <canvas id="scene"></canvas>
+<div id="vignette" aria-hidden="true"></div>
 
 <!-- ===== Loading screen ===== -->
 <div id="loader" class="screen">
@@ -229,6 +230,14 @@
         <select id="set-month" aria-label="Месяц"></select>
       </div>
       <div class="bday-hint">В этот день Хэмми поздравит и устроит праздник 🎉</div>
+    </div>
+    <div class="settings-row">
+      <label>✨ Графика</label>
+      <div class="seg" id="set-quality">
+        <button type="button" class="seg-btn" data-q="high">🌷 Уютная</button>
+        <button type="button" class="seg-btn" data-q="low">🍃 Лёгкая</button>
+      </div>
+      <div class="bday-hint">Лёгкий режим — для слабых устройств: мягче картинка и меньше теней.</div>
     </div>
     <div class="modal-actions">
       <button id="set-save" class="btn-mini">💾 Сохранить</button>

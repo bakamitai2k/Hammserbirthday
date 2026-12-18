@@ -5,10 +5,46 @@ import * as THREE from 'three';
 
 export const PAL={cream:0xfff6e8,milk:0xfffdf7,pink:0xffb6c9,pinkDeep:0xff8fab,peach:0xffd9c0,lav:0xcdb4f6,mint:0xbde5d3,yellow:0xffe9a8,wood:0xd9a066,woodDark:0xb97f4a,leaf:0x8fd08a,leafDark:0x6cb86f};
 
-function M(color,{rough=.9,metal=0,flat=false,transparent=false,opacity=1,emissive=0x000000,emissiveIntensity=0}={}){
-  return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal,flatShading:flat,transparent,opacity,emissive,emissiveIntensity});
+function M(color,{rough=.9,metal=0,flat=false,transparent=false,opacity=1,emissive=0x000000,emissiveIntensity=0,env=null}={}){
+  // Soft pastel env-map reflections: glossy things (glass, frosting, ribbons, eyes) pick up
+  // more of the sky than matte clay-like surfaces.
+  const envMapIntensity=env!=null?env:(rough<.62?.88:.44);
+  return new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal,flatShading:flat,transparent,opacity,emissive,emissiveIntensity,envMapIntensity});
 }
 const shadow=(m)=>{m.castShadow=true;m.receiveShadow=true;return m;};
+
+// ---------- shared soft glow / contact-shadow helpers ----------
+let _glowTex=null, _blobTex=null;
+export function glowTexture(){
+  if(_glowTex)return _glowTex;
+  const c=document.createElement('canvas'); c.width=c.height=64; const x=c.getContext('2d');
+  const g=x.createRadialGradient(32,32,0,32,32,32);
+  g.addColorStop(0,'rgba(255,255,255,1)'); g.addColorStop(.28,'rgba(255,255,255,.72)');
+  g.addColorStop(.62,'rgba(255,255,255,.2)'); g.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle=g; x.fillRect(0,0,64,64);
+  _glowTex=new THREE.CanvasTexture(c); return _glowTex;
+}
+function blobTexture(){
+  if(_blobTex)return _blobTex;
+  const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d');
+  const g=x.createRadialGradient(64,64,4,64,64,62);
+  g.addColorStop(0,'rgba(255,255,255,.95)'); g.addColorStop(.45,'rgba(255,255,255,.62)');
+  g.addColorStop(.8,'rgba(255,255,255,.18)'); g.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle=g; x.fillRect(0,0,128,128);
+  _blobTex=new THREE.CanvasTexture(c); return _blobTex;
+}
+// Additive halo sprite (bloom-like without postprocessing). Color tints the glow.
+export function makeGlow(color,size=1,opacity=0){
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTexture(),color,transparent:true,opacity,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));
+  s.scale.setScalar(size); s.renderOrder=2;
+  return s;
+}
+// Soft lilac contact shadow blob that grounds an object on the pastel floor.
+export function makeBlobShadow(w=1.2,d=1.2,opacity=.34){
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),new THREE.MeshBasicMaterial({map:blobTexture(),color:0x46365e,transparent:true,opacity,depthWrite:false,fog:false,toneMapped:false}));
+  m.rotation.x=-Math.PI/2; m.renderOrder=1;
+  return m;
+}
 
 // ---------- builders ----------
 function buildGround(){
@@ -16,7 +52,7 @@ function buildGround(){
   // rounded diorama island (cylinder w/ soft top)
   const base=shadow(new THREE.Mesh(new THREE.CylinderGeometry(6.4,5.9,1.5,48),M(0xe8b98a,{rough:1})));
   base.position.y=-.75; g.add(base);
-  const grass=shadow(new THREE.Mesh(new THREE.CylinderGeometry(6.4,6.4,.5,48),M(0xa9dc9a,{rough:1})));
+  const grass=shadow(new THREE.Mesh(new THREE.CylinderGeometry(6.4,6.4,.5,48),M(0x9fdd90,{rough:.96})));
   grass.position.y=.25; g.add(grass);
   // dirt rim accent
   const rim=new THREE.Mesh(new THREE.TorusGeometry(6.4,.12,10,64),M(0x8fc983,{rough:1}));
@@ -60,6 +96,9 @@ function buildHouse(){
   // round window w/ glow
   const win=new THREE.Mesh(new THREE.CylinderGeometry(.3,.3,.12,20),M(0xfff2c9,{rough:.4,emissive:0xffdf8e,emissiveIntensity:.9}));
   win.rotation.x=Math.PI/2; win.position.set(-.62,1.75,1.16); g.add(win);
+  // soft window halo (billboard, fades in at dusk)
+  const winGlow=makeGlow(0xffe2a2,1.9,0); winGlow.position.set(-.62,1.75,1.42); g.add(winGlow);
+  g.userData.winGlow=winGlow;
   const winFrame=new THREE.Mesh(new THREE.TorusGeometry(.3,.045,10,22),M(PAL.wood,{rough:.8}));
   winFrame.position.copy(win.position); winFrame.rotation.x=Math.PI/2; g.add(winFrame);
   // flower box under window
@@ -97,6 +136,14 @@ function buildTree(){
   for(const[x,y,z,r]of blobs){
     const b=shadow(new THREE.Mesh(new THREE.SphereGeometry(r,16,12),M(Math.random()<.3?PAL.mint:PAL.leaf,{rough:1})));
     b.position.set(x,y,z); g.add(b);
+  }
+  // pastel blossom dots on the canopy
+  const bcol=[0xffc3d6,0xfff0c2,0xffe0ea,0xffd7a8];
+  for(let i=0;i<8;i++){
+    const a=i/8*6.28+Math.random()*.4, el=Math.random()*1.2-.25;
+    const b=new THREE.Mesh(new THREE.SphereGeometry(.062+Math.random()*.028,8,6),M(bcol[i%4],{rough:.8,env:.8}));
+    b.position.set(Math.cos(a)*Math.cos(el)*.56, 1.08+Math.sin(el)*.5, Math.sin(a)*Math.cos(el)*.5);
+    g.add(b);
   }
   return g;
 }
@@ -158,6 +205,19 @@ function buildTable(){
     const leg=shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.06,.78,6,10),M(PAL.wood,{rough:.85})));
     const a=i/4*Math.PI*2+Math.PI/4; leg.position.set(Math.cos(a)*.6,.42,Math.sin(a)*.6); g.add(leg);
   }
+  // tiny flower vase + plates so the table looks lived-in when the cake is away
+  const vase=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.07,.095,.26,14),M(PAL.mint,{rough:.35,metal:.05})));
+  vase.position.set(-.62,.98,.24); g.add(vase);
+  const vaseRim=new THREE.Mesh(new THREE.TorusGeometry(.07,.018,8,16),M(PAL.milk,{rough:.5}));vaseRim.rotation.x=Math.PI/2;vaseRim.position.set(-.62,1.11,.24);g.add(vaseRim);
+  [[0,-.04,.02,PAL.pink],[.045,.02,-.03,PAL.yellow],[-.04,.03,-.02,PAL.lav]].forEach(([fx,fy,fz,fc],i)=>{
+    const f=buildFlower(fc); f.scale.setScalar(1.35); f.rotation.y=i*2.1; f.position.set(-.62+fx,1.1+fy*.4,.24+fz); g.add(f);
+  });
+  for(const [px,pz,pc] of [[.48,.2,PAL.pink],[.22,-.52,PAL.lav]]){
+    const plate=new THREE.Mesh(new THREE.CylinderGeometry(.15,.12,.025,18),M(pc,{rough:.4,metal:.05}));
+    plate.position.set(px,.865,pz); g.add(plate);
+    const cup=new THREE.Mesh(new THREE.CylinderGeometry(.055,.045,.085,12),M(PAL.milk,{rough:.35}));
+    cup.position.set(px,.92,pz); g.add(cup);
+  }
   return g;
 }
 
@@ -185,8 +245,9 @@ function buildCake(){
     const flame=shadow(new THREE.Mesh(new THREE.ConeGeometry(.028,.09,10),new THREE.MeshBasicMaterial({color:0xffd66b})));
     flame.position.y=.25; cg.add(flame);
     const glow=new THREE.PointLight(0xffc36b,.5,1.4);glow.position.y=.25;cg.add(glow);
+    const halo=makeGlow(0xffc978,.62,0);halo.position.y=.25;cg.add(halo);
     cg.position.set(Math.cos(a)*.16,.5,Math.sin(a)*.16);
-    cg.userData={flame,glow,on:false};
+    cg.userData={flame,glow,halo,on:false};
     candles.push(cg); g.add(cg);}
   g.userData.candles=candles;
   return g;
@@ -209,7 +270,7 @@ function buildGift(color=PAL.lav,ribbon=PAL.pink){
 
 function buildBalloon(color){
   const g=new THREE.Group();
-  const b=shadow(new THREE.Mesh(new THREE.SphereGeometry(.3,20,16),new THREE.MeshStandardMaterial({color,roughness:.35,metalness:.15})));
+  const b=shadow(new THREE.Mesh(new THREE.SphereGeometry(.3,20,16),new THREE.MeshStandardMaterial({color,roughness:.3,metalness:.12,envMapIntensity:1.25})));
   b.scale.y=1.18; b.position.y=1.4; g.add(b);
   const knot=new THREE.Mesh(new THREE.ConeGeometry(.05,.09,8),M(color,{rough:.6}));knot.position.y=1.03;g.add(knot);
   // string: wiggly line
@@ -229,9 +290,10 @@ function buildLantern(){
   const shade=new THREE.Mesh(new THREE.ConeGeometry(.14,.14,12),M(PAL.pinkDeep,{rough:.8}));shade.position.y=.1;lampG.add(shade);
   const bulb=new THREE.Mesh(new THREE.SphereGeometry(.09,12,10),new THREE.MeshBasicMaterial({color:0xffe9a8}));
   lampG.add(bulb);
+  const halo=makeGlow(0xffd88a,1.0,.14); lampG.add(halo);
   const light=new THREE.PointLight(0xffd98a,.7,2.6);light.position.y=0;lampG.add(light);
   lampG.position.set(.36,.98,0); g.add(lampG);
-  g.userData={lamp:lampG,light,ph:Math.random()*6.28};
+  g.userData={lamp:lampG,light,halo,ph:Math.random()*6.28};
   return g;
 }
 
@@ -251,22 +313,37 @@ function buildStringLights(){
       const col=[PAL.pink,PAL.yellow,PAL.mint,PAL.lav][i%4];
       const b=new THREE.Mesh(new THREE.SphereGeometry(.055,10,8),new THREE.MeshBasicMaterial({color:col}));
       b.position.copy(p).add(new THREE.Vector3(0,-.08,0)); g.add(b);
-      g.userData.bulbs=g.userData.bulbs||[];g.userData.bulbs.push({m:b.material,ph:i*.7+s*2});}
+      const halo=makeGlow(0xffe6b8,.34,.08); halo.position.copy(b.position); g.add(halo);
+      g.userData.bulbs=g.userData.bulbs||[];g.userData.bulbs.push({m:b.material,ph:i*.7+s*2});
+      g.userData.glows=g.userData.glows||[];g.userData.glows.push(halo);}
   }
   return g;
 }
 
 function buildFence(){
+  // Cute white picket fence hugging the back arc of the island (open towards the camera).
   const g=new THREE.Group();
-  for(let i=0;i<14;i++){const a=Math.PI*.55+i/13*Math.PI*.95;
+  const picketMat=M(0xfffbf4,{rough:.82});
+  const railMat=M(0xfff1e2,{rough:.88});
+  const R=6.2, a0=Math.PI*.56, a1=Math.PI*1.63, n=30;
+  const picketGeo=new THREE.BoxGeometry(.115,.5,.05);
+  const tipGeo=new THREE.ConeGeometry(.074,.14,4);
+  for(let i=0;i<=n;i++){
+    const a=a0+(a1-a0)*i/n;
     const p=new THREE.Group();
-    const post=shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.05,.42,4,8),M(PAL.milk,{rough:.9})));
-    post.position.y=.75;p.add(post);
-    p.position.set(Math.cos(a)*6.05,.28,Math.sin(a)*6.05);p.lookAt(0,.75,0);g.add(p);}
-  // rails
-  const rail=new THREE.Mesh(new THREE.TorusGeometry(6.02,.03,6,48,Math.PI*.95),M(PAL.milk,{rough:.9}));
-  rail.rotation.x=Math.PI/2;rail.rotation.z=Math.PI*.55+.1;rail.position.y=.85;g.add(rail);
-  const rail2=rail.clone();rail2.position.y=.62;g.add(rail2);
+    const h=.94+(i%3===0?.05:0)+(i%4===1?-.035:0);
+    const body=shadow(new THREE.Mesh(picketGeo,picketMat));
+    body.scale.y=h; body.position.y=.25*h; p.add(body);
+    const tip=new THREE.Mesh(tipGeo,picketMat); tip.rotation.y=Math.PI/4; tip.position.y=.5*h+.065; p.add(tip);
+    p.position.set(Math.cos(a)*R,.515,Math.sin(a)*R);
+    p.rotation.y=Math.PI/2-a;
+    g.add(p);
+  }
+  for(const yy of [.70,.88]){
+    const geo=new THREE.TorusGeometry(R-.055,.032,6,72,a1-a0);
+    geo.rotateX(Math.PI/2); geo.rotateY(-a0);
+    const rail=shadow(new THREE.Mesh(geo,railMat)); rail.position.y=yy; g.add(rail);
+  }
   return g;
 }
 
@@ -331,7 +408,7 @@ export class EmojiRain{
     const mk=(ch,col)=>{const c=document.createElement('canvas');c.width=c.height=96;const x=c.getContext('2d');
       x.font='72px serif';x.textAlign='center';x.textBaseline='middle';x.fillText(ch,48,52);
       return new THREE.CanvasTexture(c);};
-    this.texs={heart:mk('💗'),star:mk('⭐'),note:mk('🎵'),spark:mk('✨')};
+    this.texs={heart:mk('💗'),star:mk('⭐'),note:mk('🎵'),spark:mk('✨'),smoke:mk('💨')};
   }
   pop(type,pos,count=6){for(let i=0;i<count;i++){
     const s=new THREE.Sprite(new THREE.SpriteMaterial({map:this.texs[type],transparent:true,depthWrite:false}));
@@ -367,9 +444,15 @@ export function buildGarden(){
       fur.position.set(0, .175, k * .16); pg.add(fur);
     }
     const plant = new THREE.Group(); plant.position.y = .17; pg.add(plant);
+    // little water droplets shown on freshly watered soil
+    const droplets = new THREE.Group(); droplets.position.y = .17; droplets.visible = false; pg.add(droplets);
+    for (const [dx, dz] of [[-.17, .12], [.15, -.14], [.02, .19], [-.13, -.16]]) {
+      const d = new THREE.Mesh(new THREE.SphereGeometry(.028, 8, 6), M(0xbfe9ff, { rough: .15, env: 1.2, emissive: 0x69b8ff, emissiveIntensity: .25 }));
+      d.scale.y = .5; d.position.set(dx, .012, dz); droplets.add(d);
+    }
     pg.position.set(x, 0, z);
     g.add(pg);
-    plots.push({ index: i, x, z, group: pg, plant, crop: null, stage: -1 });
+    plots.push({ index: i, x, z, group: pg, plant, droplets, crop: null, stage: -1 });
   }
   // corner pegs around the garden
   const pegMat = M(PAL.milk, { rough: .9 });
@@ -395,6 +478,8 @@ export function buildGarden(){
   })();
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(.42, .24), new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }));
   sign.position.set(-1.5, .46, .3); sign.rotation.y = .5; g.add(sign);
+  // soft ground blob under the whole bed
+  const groundBlob = makeBlobShadow(3.5, 2.6, .3); groundBlob.position.set(0, .012, 0); g.add(groundBlob);
   g.position.set(GARDEN_POS.x, GARDEN_POS.y, GARDEN_POS.z);
   g.userData.plots = plots;
   return g;
@@ -542,7 +627,8 @@ export function buildMailbox() {
     return new THREE.CanvasTexture(c);
   })();
   const hint = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
-  hint.position.set(0, 1.62, 0); hint.scale.setScalar(.42); g.add(hint);
+  hint.position.set(0, 1.3, 0); hint.scale.setScalar(.36); g.add(hint);
+  const groundBlob = makeBlobShadow(.95, .8, .32); groundBlob.position.set(0, .012, 0); g.add(groundBlob);
   g.userData = { flagPivot, hint, ph: 0, hasLetter: false };
   return g;
 }
@@ -602,7 +688,7 @@ export class WeatherFX {
       const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
       return { pts, pos, spd, count, target: 0, opacity };
     };
-    this.rain = mk(650, .06, 0xb9dcff, null, 0);
+    this.rain = mk(680, .075, 0xd6ebff, null, 0);
     this.snow = mk(420, .17, 0xffffff, (() => {
       const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
       const g = x.createRadialGradient(16, 16, 1, 16, 16, 15); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.6, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -612,7 +698,7 @@ export class WeatherFX {
   }
   setWeather(type) {
     this.type = type;
-    this.rain.target = type === 'rain' ? .55 : 0;
+    this.rain.target = type === 'rain' ? .68 : 0;
     this.snow.target = type === 'snow' ? 1 : 0;
   }
   update(dt, time) {
@@ -637,11 +723,190 @@ export class WeatherFX {
   }
 }
 
+// ---------- pond (animated pastel water, lily pads, cattails, pebbles) ----------
+function buildPond(){
+  const g=new THREE.Group();
+  // sandy/stone shore rim
+  const rim=new THREE.Mesh(new THREE.CircleGeometry(1.27,36),M(0xdcc9ae,{rough:1}));
+  rim.rotation.x=-Math.PI/2; rim.scale.set(1.14,.84,1); rim.position.y=.008; rim.receiveShadow=true; g.add(rim);
+  // gentle animated water shader
+  const waterMat=new THREE.ShaderMaterial({
+    transparent:true, depthWrite:false,
+    uniforms:{uTime:{value:0},uA:{value:new THREE.Color(0xa9e7f4)},uB:{value:new THREE.Color(0x82d1ee)},uHi:{value:new THREE.Color(0xffffff)}},
+    vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader:`varying vec2 vUv; uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform vec3 uHi;
+      void main(){ vec2 p=vUv*2.-1.; float r=length(p);
+        float w=sin(p.x*8.5+uTime*1.25+sin(p.y*5.+uTime*.7))*.5+.5;
+        float w2=sin((p.x*.8+p.y)*12.-uTime*1.05)*.5+.5;
+        vec3 col=mix(uA,uB,clamp(w*.55+w2*.45,0.,1.));
+        float shore=smoothstep(.72,.98,r);
+        col=mix(col, vec3(.96,.99,1.), shore*.42);
+        float sp=smoothstep(.93,.995,sin(p.x*19.+uTime*2.)*sin(p.y*15.-uTime*1.5)*.5+.5);
+        col+=uHi*sp*.22*(1.-shore);
+        gl_FragColor=vec4(col, smoothstep(1.0,.93,r));
+      }`
+  });
+  const water=new THREE.Mesh(new THREE.CircleGeometry(1.07,40),waterMat);
+  water.rotation.x=-Math.PI/2; water.scale.set(1.14,.84,1); water.position.y=.022; water.renderOrder=1; g.add(water);
+  // lily pads + little lotus
+  const padMat=M(0x86cf86,{rough:.8}), padDark=M(0x6cbb73,{rough:.8});
+  for(const [px,pz,s,mat] of [[-.32,-.12,.17,padMat],[.28,.2,.13,padDark],[.05,-.34,.1,padMat]]){
+    const pad=shadow(new THREE.Mesh(new THREE.CylinderGeometry(1,1,.022,18,1,false,0,Math.PI*1.86),mat));
+    pad.scale.set(s,s*.92,1); pad.position.set(px,.05,pz); pad.rotation.y=px*3; g.add(pad);
+  }
+  const lotus=new THREE.Group(); lotus.position.set(-.32,.075,-.12); g.add(lotus);
+  for(let i=0;i<6;i++){
+    const a=i/6*Math.PI*2, p=new THREE.Mesh(new THREE.SphereGeometry(.045,8,6),M(0xffc3d6,{rough:.7}));
+    p.scale.set(.7,.6,1.3); p.position.set(Math.cos(a)*.055,.02,Math.sin(a)*.055); p.rotation.y=-a+Math.PI/2; lotus.add(p);
+  }
+  const lotusC=new THREE.Mesh(new THREE.SphereGeometry(.028,8,6),M(0xffe08a,{rough:.6})); lotusC.position.y=.038; lotus.add(lotusC);
+  // pastel pebbles around the shore
+  const rockMat=M(0xd2c8e2,{rough:.9}), rockMat2=M(0xe9d9cc,{rough:.9});
+  for(let i=0;i<10;i++){
+    const a=i/10*Math.PI*2+.3, s=.1+((i*37)%10)/10*.085;
+    const r=shadow(new THREE.Mesh(new THREE.SphereGeometry(s,10,8),i%2?rockMat:rockMat2));
+    r.scale.y=.6; r.position.set(Math.cos(a)*1.26*1.12,.035+s*.32,Math.sin(a)*1.26*.83); g.add(r);
+  }
+  // cattails at the back shore
+  for(const [cx,cz,ch] of [[-.86,-.44,1.02],[-.66,-.6,.88],[-.98,-.26,.78]]){
+    const stem=new THREE.Mesh(new THREE.CylinderGeometry(.018,.022,ch,6),M(0x76b977,{rough:.95}));
+    stem.position.set(cx,ch/2,cz); g.add(stem);
+    const head=new THREE.Mesh(new THREE.CapsuleGeometry(.042,.14,6,8),M(0x9a6b4f,{rough:.9}));
+    head.position.set(cx,ch+.03,cz); g.add(head);
+    const leaf=new THREE.Mesh(new THREE.ConeGeometry(.028,.42,5),M(0x8acb84,{rough:.95}));
+    leaf.position.set(cx+.07,ch*.42,cz-.02); leaf.rotation.z=-.28; g.add(leaf);
+  }
+  g.userData={waterMat};
+  return g;
+}
+
+// ---------- fluffy clouds far in the sky ----------
+function buildClouds(scene){
+  const c=document.createElement('canvas'); c.width=256; c.height=128; const x=c.getContext('2d');
+  const puff=(cx,cy,r)=>{const g=x.createRadialGradient(cx,cy,2,cx,cy,r);g.addColorStop(0,'rgba(255,255,255,.96)');g.addColorStop(.55,'rgba(255,255,255,.72)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.beginPath();x.arc(cx,cy,r,0,7);x.fill();};
+  puff(70,78,42); puff(110,60,50); puff(152,72,44); puff(186,84,34); puff(40,86,26); puff(128,88,40);
+  const tex=new THREE.CanvasTexture(c);
+  const defs=[[-15,7.5,-20,11,5.4,.88],[9,9,-24,13,6,.8],[19,7.2,-14,9,4.4,.72],[-22,6.6,-8,10,4.8,.75],[-5,10.5,-28,14,6.2,.6]];
+  const list=[];
+  for(const [x0,y0,z0,sx,sy,op] of defs){
+    const m=new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:false,fog:false,opacity:op});
+    const s=new THREE.Sprite(m); s.position.set(x0,y0,z0); s.scale.set(sx,sy,1); s.renderOrder=-1.5; s.userData={x0,sp:.12+Math.random()*.16,op}; scene.add(s); list.push(s);
+  }
+  return list;
+}
+
+// ---------- ground dressing: grass tufts, pastel mushrooms, rain puddles ----------
+function buildGroundDeco(){
+  const g=new THREE.Group();
+  const tuftMat=M(0x86cc7d,{rough:1}), tuftMat2=M(0x9adc8c,{rough:1});
+  for(let i=0;i<78;i++){
+    const a=i*2.399, r=2.8+((i*29)%100)/100*3.05;
+    const x=Math.cos(a)*r, z=Math.sin(a)*r;
+    if (Math.abs(x+1.0)<1.85 && Math.abs(z-3.05)<1.35) continue; // garden
+    if (Math.hypot(x-4.0,z+1.05)<1.75) continue;                     // pond
+    if (Math.hypot(x,z+3.1)<1.45) continue;                          // table
+    if (Math.hypot(x-3.4,z-.9)<1.05) continue;                       // wheel
+    if (Math.hypot(x-2.55,z-2.55)<0.95) continue;                    // gifts
+    if (Math.hypot(x-2.52,z-.28)<0.75) continue;                     // mailbox
+    const t=new THREE.Group();
+    const n=2+((i*7)%3);
+    for(let k=0;k<n;k++){
+      const b=new THREE.Mesh(new THREE.ConeGeometry(.032+((i+k)%3)*.011,.15+((i+k*3)%4)*.035,5),(k+i)%2?tuftMat:tuftMat2);
+      b.position.set((k-(n-1)/2)*.05,.075,((k*5+i)%3-1)*.028); b.rotation.z=((k+i)%3-1)*.2; b.rotation.x=((k*2+i)%3-1)*.12; t.add(b);
+    }
+    t.position.set(x,.503,z); t.rotation.y=i*.9; g.add(t);
+  }
+  // pastel mushrooms
+  const capCols=[0xff9db8,0xf7a8a0,0xffb3c6];
+  const shrooms=[[-4.0,2.55,.95],[3.05,1.95,.8],[-2.95,-2.95,.9],[4.95,1.95,.7],[-1.35,-3.05,.72]];
+  shrooms.forEach(([x,z,s],i)=>{
+    const m=new THREE.Group();
+    const stem=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,.16,10),M(0xfff2e2,{rough:.9}))); stem.position.y=.08; m.add(stem);
+    const cap=shadow(new THREE.Mesh(new THREE.SphereGeometry(.115,14,10,0,Math.PI*2,0,Math.PI*.55),M(capCols[i%3],{rough:.7}))); cap.position.y=.15; cap.scale.y=.85; m.add(cap);
+    for(const [dx,dz] of [[.04,.06],[-.05,.03],[.01,-.06]]){const d=new THREE.Mesh(new THREE.SphereGeometry(.018,6,5),M(0xfffaf2,{rough:.8}));d.position.set(dx,.222,dz);m.add(d);}
+    m.position.set(x,.5,z); m.scale.setScalar(s); g.add(m);
+  });
+  return g;
+}
+
+function buildPuddles(scene){
+  const list=[];
+  const mat=()=>new THREE.MeshBasicMaterial({color:0xb9e2f6,transparent:true,opacity:0,depthWrite:false,fog:false});
+  for(const [x,z,sx,sz,rot] of [[1.55,2.2,1.05,.55,.5],[-3.2,2.55,.8,.45,-.6],[2.35,-1.55,.7,.4,.25],[-1.2,-2.75,.75,.4,-.3]]){
+    const m=new THREE.Mesh(new THREE.CircleGeometry(.42,22),mat());
+    m.rotation.x=-Math.PI/2; m.rotation.z=rot; m.scale.set(sx,sz,1); m.position.set(x,.511,z); m.renderOrder=1; scene.add(m); list.push(m);
+  }
+  return list;
+}
+
+// ---------- seasonal drift: petals (spring), dandelion fluff (summer), leaves (autumn) ----------
+export class SeasonDrift {
+  constructor(scene) {
+    this.scene = scene; this.season = 'spring'; this.k = 0; this.day = 1; this.items = [];
+    const mk = (col, col2, leaf) => {
+      const c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d');
+      if (leaf) {
+        x.save(); x.translate(24, 24); x.rotate(.5);
+        x.fillStyle = col; x.beginPath(); x.ellipse(0, 0, 17, 9, 0, 0, 7); x.fill();
+        x.fillStyle = col2; x.beginPath(); x.ellipse(-3, -1, 10, 4.5, 0, 0, 7); x.fill();
+        x.strokeStyle = 'rgba(170,95,50,.55)'; x.lineWidth = 2; x.beginPath(); x.moveTo(-16, 0); x.lineTo(17, 0); x.stroke();
+        x.restore();
+      } else {
+        const g = x.createRadialGradient(24, 24, 2, 24, 24, 22);
+        g.addColorStop(0, col); g.addColorStop(.72, col2); g.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = g; x.beginPath(); x.ellipse(24, 24, 21, 13, .4, 0, 7); x.fill();
+      }
+      return new THREE.CanvasTexture(c);
+    };
+    this.tex = {
+      petalPink: mk('#ffe3ec', '#ffb8cf', false), petalWhite: mk('#ffffff', '#ffe4ec', false),
+      fluff: mk('rgba(255,255,255,.95)', 'rgba(255,252,240,.55)', false),
+      leafOrange: mk('#ffb36b', '#ffd166', true), leafRed: mk('#ff8f7a', '#ffc07a', true),
+    };
+    this.cfg = {
+      spring: { keys: ['petalPink', 'petalWhite', 'petalPink'], op: .85, vy: .55, sw: 1.1 },
+      summer: { keys: ['fluff', 'fluff', 'fluff'], op: .5, vy: .32, sw: .7 },
+      autumn: { keys: ['leafOrange', 'leafRed', 'leafOrange'], op: .9, vy: .8, sw: 1.5 },
+      winter: { keys: ['fluff', 'fluff', 'fluff'], op: 0, vy: .5, sw: 1 },
+    };
+    for (let i = 0; i < 20; i++) {
+      const m = new THREE.SpriteMaterial({ map: this.tex.petalPink, transparent: true, depthWrite: false, opacity: 0 });
+      const s = new THREE.Sprite(m); s.renderOrder = 2;
+      s.userData = {
+        x0: (Math.random() - .5) * 12.5, z0: -4.2 + Math.random() * 9.2,
+        y: .7 + Math.random() * 5.2, vy: .7 + Math.random() * .6, sw: .6 + Math.random() * .9,
+        ph: Math.random() * 6.28, size: .17 + Math.random() * .12, variant: i % 3, k: Math.random(),
+      };
+      s.scale.setScalar(.01); scene.add(s); this.items.push(s);
+    }
+  }
+  setSeason(season) { if (this.cfg[season]) this.season = season; }
+  setDay(d) { this.day = Math.max(.22, d); }
+  update(dt, time) {
+    const cfg = this.cfg[this.season] || this.cfg.spring;
+    this.k += (cfg.op - this.k) * Math.min(1, dt * 1.5);
+    for (const s of this.items) {
+      const u = s.userData, vis = this.k * this.day;
+      if (vis < .01) { if (s.visible) s.visible = false; continue; }
+      s.visible = true;
+      const want = this.tex[cfg.keys[u.variant]];
+      if (s.material.map !== want) { s.material.map = want; s.material.needsUpdate = true; }
+      u.y -= dt * u.vy * cfg.vy;
+      if (u.y < .5) { u.y = 5.4 + Math.random() * .9; u.x0 = (Math.random() - .5) * 12.5; u.z0 = -4.2 + Math.random() * 9.2; }
+      const sw = time * u.sw * cfg.sw + u.ph;
+      s.position.set(u.x0 + Math.sin(sw) * .8, u.y, u.z0 + Math.cos(sw * .7) * .55);
+      s.material.rotation = Math.sin(sw) * .9 + Math.sin(time * 2.3 + u.ph) * .3;
+      s.material.opacity = Math.min(1, vis * (.65 + .35 * Math.sin(time * 2 + u.ph * 3)));
+      s.scale.setScalar(u.size);
+    }
+  }
+}
+
 // ---------- assemble world ----------
 export function buildWorld(scene){
-  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null};
+  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null};
   scene.add(buildGround());
-  const house=buildHouse();house.position.set(-2.6,-.35,-1.8);scene.add(house);
+  const house=buildHouse();house.position.set(-2.6,-.35,-1.8);scene.add(house);W.house=house;
   const tree=buildTree();tree.position.set(3.9,.5,-2.6);scene.add(tree);
   const tree2=buildTree();tree2.scale.setScalar(.75);tree2.position.set(-4.6,.5,1.6);scene.add(tree2);
   W.wheel=buildWheel();W.wheel.position.set(3.4,.5,.9);W.wheel.rotation.y=-.5;scene.add(W.wheel);
@@ -649,11 +914,29 @@ export function buildWorld(scene){
   W.lights=buildStringLights();scene.add(W.lights);
   scene.add(buildFence());
 
+  // soft contact shadows under the bigger props (lilac blobs, AC-style grounding)
+  const groundBlob=(x,z,w,d,op=.3,rot=0)=>{const b=makeBlobShadow(w,d,op);b.position.set(x,.507,z);b.rotation.z=rot;scene.add(b);W.blobs.push(b);return b;};
+  groundBlob(-2.6,-1.8,4.1,4.1,.34);
+  groundBlob(3.9,-2.6,2.1,2.1,.3);
+  groundBlob(-4.6,1.6,1.9,1.9,.26);
+  groundBlob(3.4,.9,2.0,1.35,.3,-.5);
+  groundBlob(-4.3,-.1,2.0,2.25,.26,.9);
+  groundBlob(0,-3.1,3.0,3.0,.28);
+  groundBlob(2.55,2.55,1.7,1.55,.26);
+
   // garden
   W.garden=buildGarden();scene.add(W.garden);
 
-  // mailbox near the house
-  W.mailbox=buildMailbox();W.mailbox.position.set(-1.55,.5,-.55);W.mailbox.rotation.y=.45;scene.add(W.mailbox);
+  // pond on the right meadow + sky clouds + ground dressing + rain puddles
+  W.pond=buildPond();W.pond.position.set(4.0,.5,-1.05);scene.add(W.pond);
+  W.clouds=buildClouds(scene);
+  W.drift=new SeasonDrift(scene);
+  scene.add(buildGroundDeco());
+  W.puddles=buildPuddles(scene);
+  groundBlob(4.0,-1.05,3.3,2.5,.2);
+
+  // mailbox near the house path (slightly bigger & clearer)
+  W.mailbox=buildMailbox();W.mailbox.position.set(2.52,.5,.28);W.mailbox.rotation.y=-.72;W.mailbox.scale.setScalar(1.15);scene.add(W.mailbox);
 
   // critters
   W.butterflies=buildButterflies(scene);
@@ -661,9 +944,10 @@ export function buildWorld(scene){
   W._night=0;
 
   // flowers scattered
-  for(let i=0;i<26;i++){const a=Math.random()*6.28,r=3+Math.random()*2.9;
+  for(let i=0;i<34;i++){const a=Math.random()*6.28,r=3+Math.random()*2.95;const x=Math.cos(a)*r,z=Math.sin(a)*r;
+    if((Math.abs(x+1.0)<2.0&&Math.abs(z-3.05)<1.45)||Math.hypot(x-4.0,z+1.05)<1.75||Math.hypot(x,z+3.1)<1.5||Math.hypot(x-3.4,z-.9)<1.0||Math.hypot(x-2.55,z-2.55)<.9||Math.hypot(x-2.52,z-.28)<.65)continue;
     const f=buildFlower([PAL.pink,PAL.yellow,PAL.lav,PAL.mint][i%4]);
-    f.position.set(Math.cos(a)*r,.5,Math.sin(a)*r);f.scale.setScalar(.7+Math.random()*.6);
+    f.position.set(x,.5,z);f.scale.setScalar(.7+Math.random()*.6);
     scene.add(f);W.flowers.push(f);}
 
   // lanterns
@@ -684,6 +968,7 @@ export function buildWorld(scene){
   W.balloonCluster=new THREE.Group();
   for(let i=0;i<7;i++){const b=buildBalloon([PAL.pink,PAL.lav,PAL.mint,PAL.yellow,0xffd9c0][i%5]);
     b.position.set(1.2+(Math.random()-.5)*1.4,.6,-3.4+(Math.random()-.5)*1.2);b.scale.setScalar(.0001);
+    b.userData.baseY=.6;
     W.balloonCluster.add(b);W.balloons.push(b);}
   scene.add(W.balloonCluster);
 
@@ -697,11 +982,30 @@ export function buildWorld(scene){
 }
 
 export function updateWorld(W,time,dt){
+  const nf=W._night||0;
   for(const f of W.flowers)f.rotation.z=Math.sin(time*1.6+f.userData.sway)*.09;
-  for(const l of W.lanterns){const k=.75+Math.sin(time*3+l.userData.ph)*.25;l.userData.light.intensity=.7*k;}
-  if(W.lights)for(const b of W.lights.userData.bulbs)b.m.color.offsetHSL(0,0,Math.sin(time*4+b.ph)*.02);
+  for(const l of W.lanterns){const k=.75+Math.sin(time*3+l.userData.ph)*.25;
+    l.userData.light.intensity=(.72+nf*.95)*k;
+    if(l.userData.halo)l.userData.halo.material.opacity=(.10+nf*.52)*k;}
+  if(W.lights){
+    for(const b of W.lights.userData.bulbs)b.m.color.offsetHSL(0,0,Math.sin(time*4+b.ph)*.02);
+    for(const h of (W.lights.userData.glows||[]))h.material.opacity=(.07+nf*.36)*(.82+.18*Math.sin(time*3.2+(h.position.x+1)*2));
+  }
+  if(W.house&&W.house.userData.winGlow)W.house.userData.winGlow.material.opacity=.05+nf*.5;
+  if(W.cake&&W.cake.userData.candles){
+    const cs=W.cake.userData.candles;
+    for(let i=0;i<cs.length;i++){const c=cs[i],h=c.userData.halo;
+      if(h){h.material.opacity=c.userData.glow.intensity*(.75+.2*Math.sin(time*12+i*1.7));h.scale.setScalar(.62+.05*Math.sin(time*9+i));}}
+  }
   if(W.wheel)W.wheel.userData.wheel.rotation.z-=dt*.6;
   for(const b of W.balloons){b.position.y=b.userData.baseY+Math.sin(time*1.2+b.userData.ph)*.08;b.rotation.z=Math.sin(time*.9+b.userData.ph)*.05;}
+  // pond ripples + drifting clouds
+  if(W.pond&&W.pond.userData.waterMat)W.pond.userData.waterMat.uniforms.uTime.value=time;
+  if(W.clouds)for(const c of W.clouds){const u=c.userData;c.position.x=u.x0+Math.sin(time*u.sp+u.x0)*3.2;}
+  // slowly falling seasonal petals / fluff / leaves
+  if(W.drift)W.drift.update(dt,time);
+  // rain puddles fade in on wet days
+  if(W.puddles)for(const p of W.puddles){const target=(W._rainy?1:0)*.42;p.material.opacity+=(target-p.material.opacity)*Math.min(1,dt*1.8);p.visible=p.material.opacity>.01;}
   // chimney smoke loop
   for(const s of W.smoke){const u=s.userData;u.t+=dt*.22;if(u.t>1)u.t-=1;
     const k=u.t;s.position.y=3.15+k*1.4+Math.sin(k*8)*.06;s.position.x=-2.05+Math.sin(k*5)*.18;s.position.z=-2.2+Math.cos(k*4)*.12;
@@ -713,7 +1017,7 @@ export function updateWorld(W,time,dt){
   if(W.mailbox){const u=W.mailbox.userData;
     const target=u.hasLetter?0:-1.35;u.flagPivot.rotation.z+=(target-u.flagPivot.rotation.z)*Math.min(1,dt*6);
     const show=u.hasLetter?1:0;u.hint.material.opacity+=(show-u.hint.material.opacity)*Math.min(1,dt*5);
-    u.hint.position.y=1.62+Math.sin(time*2.4)*.07;u.hint.scale.setScalar(u.hasLetter?.42+.04*Math.sin(time*5):.01);}
+    u.hint.position.y=1.3+Math.sin(time*2.4)*.06;u.hint.scale.setScalar(u.hasLetter?.36+.035*Math.sin(time*5):.01);}
   // butterflies flutter by day
   if(W.butterflies){const vis=(W._night<.5&&!W._rainy)?1:0;
     for(const b of W.butterflies){const d=b.userData,t=time*d.speed+d.ph;

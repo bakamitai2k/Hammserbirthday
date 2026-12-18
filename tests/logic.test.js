@@ -15,6 +15,7 @@ import {
 } from '../data.js';
 import * as D from '../dialogue.js';
 import { dear, pickFresh, hashStr, rand01, weightedPick, capName } from '../util.js';
+import { sampleAtmosphere, daylightAt } from '../atmosphere.js';
 
 function memStorage() {
   const m = new Map();
@@ -328,5 +329,62 @@ describe('dialogue', () => {
     expect(hashStr('abc')).toBe(hashStr('abc'));
     expect(rand01('x')).toBeGreaterThanOrEqual(0); expect(rand01('x')).toBeLessThan(1);
     expect(weightedPick([['a', 0], ['b', 1]], () => 0.5)).toBe('b');
+  });
+});
+
+describe('atmosphere', () => {
+  test('daylight curve peaks at noon and is zero at night', () => {
+    expect(daylightAt(12)).toBe(1);
+    expect(daylightAt(0)).toBe(0);
+    expect(daylightAt(22)).toBe(0);
+    expect(daylightAt(7)).toBeGreaterThan(0); expect(daylightAt(7)).toBeLessThan(.4);
+    expect(daylightAt(19.5)).toBeGreaterThan(0); expect(daylightAt(19.5)).toBeLessThan(.8);
+    // wraps around midnight
+    expect(daylightAt(24)).toBe(daylightAt(0));
+    expect(daylightAt(-1)).toBe(daylightAt(23));
+  });
+  test('palette is complete, finite and smooth at key boundaries', () => {
+    for (let h = 0; h <= 24; h += .25) {
+      const p = sampleAtmosphere(h, 'sunny');
+      for (const k of ['top', 'bot', 'fog', 'sky', 'gnd', 'sun', 'fill']) {
+        expect(Number.isInteger(p[k])).toBe(true);
+        expect(p[k]).toBeGreaterThanOrEqual(0); expect(p[k]).toBeLessThanOrEqual(0xffffff);
+      }
+      for (const k of ['hemi', 'sunI', 'el', 'az', 'fillI', 'exp', 'env', 'stars', 'daylight']) {
+        expect(Number.isFinite(p[k])).toBe(true); expect(p[k]).toBeGreaterThanOrEqual(0);
+      }
+      expect(p.hemi).toBeGreaterThan(.3); expect(p.sunI).toBeGreaterThan(.3);
+      expect(p.env).toBeGreaterThan(.3); expect(p.env).toBeLessThanOrEqual(1);
+    }
+    // continuous across keyframes (no visual jumps): neighbouring quarter hours differ only a little
+    let prev = sampleAtmosphere(0, 'sunny');
+    for (let h = .25; h <= 24; h += .25) {
+      const cur = sampleAtmosphere(h, 'sunny');
+      for (const k of ['top', 'bot', 'sun', 'hemi', 'sunI']) {
+        const d = k === 'top' || k === 'bot' || k === 'sun' ? Math.abs(cur[k] - prev[k]) : Math.abs(cur[k] - prev[k]);
+        expect(d).toBeLessThan(k === 'top' || k === 'bot' || k === 'sun' ? 0x300000 : .35);
+      }
+      prev = cur;
+    }
+  });
+  test('night is darker than day; weather dims and desaturates the sun', () => {
+    const noon = sampleAtmosphere(12, 'sunny'), night = sampleAtmosphere(2, 'sunny');
+    expect(noon.stars).toBe(0); expect(night.stars).toBe(1);
+    expect(noon.night).toBe(false); expect(night.night).toBe(true);
+    expect(noon.sunI).toBeGreaterThan(night.sunI * 2);
+    expect(noon.hemi).toBeGreaterThan(night.hemi);
+    expect(night.glow).toBe(0);
+    for (const w of ['cloudy', 'rain', 'snow']) {
+      const p = sampleAtmosphere(12, w);
+      expect(p.sunI).toBeLessThan(noon.sunI);
+      expect(p.fogFar).toBeLessThan(noon.fogFar);
+      expect(p.glow).toBeGreaterThan(0);
+    }
+    expect(sampleAtmosphere(12, 'snow').sunI).toBeGreaterThan(sampleAtmosphere(12, 'rain').sunI);
+    // birthday weather is always sunny
+    expect(weatherFor(new Date(2026, 11, 16), true)).toBe('sunny');
+  });
+  test('unknown weather falls back to clear sky', () => {
+    expect(sampleAtmosphere(12, 'meteor').top).toBe(sampleAtmosphere(12, 'sunny').top);
   });
 });
