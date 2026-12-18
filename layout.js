@@ -24,7 +24,7 @@ export const SOLIDS = [
   { id: 'tree1', kind: 'tree', x: 7.0,  z: -3.3, r: 1.0 },
   { id: 'tree2', kind: 'tree', x: -6.7, z: -0.8, r: 0.95 },
   { id: 'tree3', kind: 'tree', x: -5.6, z:  4.8, r: 0.9 },
-  { id: 'tree4', kind: 'tree', x: 1.4,  z:  6.0, r: 0.85 },
+  { id: 'tree4', kind: 'tree', x: -7.9, z:  1.4, r: 0.8 },
   { id: 'tree5', kind: 'tree', x: 7.6,  z:  0.9, r: 0.8 },
   { id: 'lantern1', kind: 'lantern', x: -0.8, z: -2.5, r: 0.18 },
   { id: 'lantern2', kind: 'lantern', x:  4.2, z:  1.8, r: 0.18 },
@@ -51,7 +51,7 @@ export const TREES = [
   { id: 'tree1', x: 7.0, z: -3.3, y: GROUND_Y, scale: 1.15, variant: 'blossom' },
   { id: 'tree2', x: -6.7, z: -0.8, y: GROUND_Y, scale: 1.1, variant: 'round' },
   { id: 'tree3', x: -5.6, z: 4.8, y: GROUND_Y, scale: 1.0, variant: 'blossom' },
-  { id: 'tree4', x: 1.4, z: 6.0, y: GROUND_Y, scale: 1.05, variant: 'round' },
+  { id: 'tree4', x: -7.9, z: 1.4, y: GROUND_Y, scale: .95, variant: 'round' },
   { id: 'tree5', x: 7.6, z: 0.9, y: GROUND_Y, scale: 0.95, variant: 'pine' },
 ];
 
@@ -79,8 +79,8 @@ export const FRIEND_SPOTS = {
   ulya:    { x: 4.8,   y: GROUND_Y, z: -4.4, rot: 0.0 },
 };
 
-// soft curved stone paths linking the rug with each zone
-const PATH_CURVES = [
+// soft curved sand paths linking the rug with each zone (also drawn as ribbons in world.js)
+export const PATH_CURVES = [
   { to: 'house',   pts: [[-1.65, -1.6], [-2.35, -2.05], [-3.0, -2.35]] },
   { to: 'garden',  pts: [[-1.3, 1.9], [-2.0, 2.55], [-2.65, 2.0]] },
   { to: 'table',   pts: [[0.3, -2.28], [0.75, -2.55], [1.2, -1.95]] },

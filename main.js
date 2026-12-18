@@ -173,15 +173,16 @@ scene.environment = envDay;
 scene.background = new THREE.Color(0xffe9f2);
 scene.fog = new THREE.Fog(0xffe9f2, 24, 48);
 
-const camera = new THREE.PerspectiveCamera(38, 1, .1, 100);
-const CAM = { base: new THREE.Vector3(8.8, 7.6, 9.1), look: new THREE.Vector3(0.1, 1.0, 0.5), zoom: 1, zoomTarget: 1, mouseX: 0, mouseY: 0 };
+const camera = new THREE.PerspectiveCamera(36, 1, .1, 100);
+const CAM_BASE = [9.0, 8.9, 10.5];
+const CAM = { base: new THREE.Vector3(...CAM_BASE), look: new THREE.Vector3(0.0, 0.5, 0.15), zoom: 1, zoomTarget: 1, mouseX: 0, mouseY: 0 };
 camera.position.copy(CAM.base);
 
 // lights: warm sun + soft fill
 const hemi = new THREE.HemisphereLight(0xfff4e0, 0xf7cfe0, .85); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe6b8, 2.1); sun.position.set(6, 10, 4);
 sun.castShadow = !LITE; sun.shadow.mapSize.set(LITE ? 512 : 2048, LITE ? 512 : 2048);
-sun.shadow.camera.left = -10; sun.shadow.camera.right = 10; sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -10;
+sun.shadow.camera.left = -12.5; sun.shadow.camera.right = 12.5; sun.shadow.camera.top = 12.5; sun.shadow.camera.bottom = -12.5;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 40; sun.shadow.bias = -.0005; sun.shadow.normalBias = .02; sun.shadow.radius = 4;
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0xcfe4ff, .5); fill.position.set(-6, 5, -4); scene.add(fill);
@@ -328,7 +329,7 @@ function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   const portraitBoost = (h > w) ? 1.65 : 1;
-  CAM.base.set(8.8, 7.6, 9.1).multiplyScalar((w < 640 ? 1.24 : 1) * portraitBoost);
+  CAM.base.set(...CAM_BASE).multiplyScalar((w < 640 ? 1.24 : 1) * portraitBoost);
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -549,6 +550,7 @@ function syncWorld() {
   if (W.decorFlowerbeds) W.decorFlowerbeds.forEach((fb, i) => { fb.visible = i < (s.decor?.flowerbeds || 0); });
   hammy.setAccessory({ scarf: G.season === 'winter' || G.weather === 'snow', hat: G.isBirthday || G.phase === 'celebrate' });
   const party = G.phase === 'celebrate' || G.isBirthday;
+  W._party = party;
   W.balloonCluster.visible = party;
   for (const b of W.balloons) b.scale.setScalar(party ? 1 : .0001);
 }
@@ -2029,6 +2031,7 @@ function rayHits(obj, e) {
 canvas.addEventListener('pointerdown', e => {
   if (G.phase !== 'free' || anyOverlayOpen() || G.busy) return;
   if (rayHits(hammy.root, e)) { reactClick(); return; }
+  if (W.friends) for (const f of Object.values(W.friends)) if (f.visible && rayHits(f, e)) { f.userData.react?.(); audio.pop(); return; }
   if (W.mailbox && rayHits(W.mailbox, e)) { openLetter(); return; }
   if (W.garden && rayHits(W.garden, e)) { openGarden(); return; }
 });
@@ -2038,7 +2041,8 @@ canvas.addEventListener('pointermove', e => {
   }
   // hover affordance: pointer cursor over everything clickable in the diorama
   if (G.phase === 'free' && !anyOverlayOpen() && !G.busy) {
-    const hit = rayHits(hammy.root, e) || (W.mailbox && rayHits(W.mailbox, e)) || (W.garden && rayHits(W.garden, e));
+    const friendsHit = W.friends && Object.values(W.friends).some(f => f.visible && rayHits(f, e));
+    const hit = rayHits(hammy.root, e) || (W.mailbox && rayHits(W.mailbox, e)) || (W.garden && rayHits(W.garden, e)) || friendsHit;
     if (canvas.style.cursor !== (hit ? 'pointer' : '')) canvas.style.cursor = hit ? 'pointer' : '';
   } else if (canvas.style.cursor) canvas.style.cursor = '';
 });
@@ -2196,6 +2200,7 @@ function tickBody(dt, time) {
   if (TRACE && (tickN < 6 || tickN % 5 === 0)) trace('tick', tickN, 'phase', G.phase, 't', Math.round(time * 10) / 10);
   tickN++;
   prof('hammy', () => hammy.update(dt, time));
+  W.hammyPos = hammy.root.position;
   prof('world', () => updateWorld(W, time, dt));
   // lilac contact shadow follows hammy over rug / lawn / grass
   {
@@ -2307,6 +2312,7 @@ if (DEBUG) {
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
     checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget, updateDayNight,
     pickHamsterAt(x, y) { return rayHits(hammy.root, { clientX: x, clientY: y }); },
+    stepWorld(dt = .05, time = 0) { W.hammyPos = hammy.root.position; updateWorld(W, time, dt); },
     renderFrame() { const t = performance.now(); renderer.render(scene, camera); return performance.now() - t; },
   };
 }
