@@ -65,15 +65,17 @@
 
 <!-- ===== HUD ===== -->
 <div id="hud" class="hidden">
-  <div class="hud-left pop-ui">
+  <div class="hud-left pop-ui" aria-label="Состояние Хэмми">
     <div class="hud-topline">
       <span id="hud-season" class="hud-chip">❄️ Зима</span>
       <span id="hud-coins" class="coins-pill" title="Монетки">🪙 <b>20</b></span>
     </div>
-    <div class="stat" title="Любовь"><span class="stat-ico">💗</span><div class="bar"><div id="bar-love" style="width:62%"></div></div></div>
-    <div class="stat" title="Сытость"><span class="stat-ico">🍓</span><div class="bar"><div id="bar-food" style="width:55%"></div></div></div>
-    <div class="stat" title="Настроение"><span class="stat-ico">😊</span><div class="bar"><div id="bar-mood" style="width:70%"></div></div></div>
-    <div class="stat" title="Чистота"><span class="stat-ico">🫧</span><div class="bar"><div id="bar-clean" style="width:75%"></div></div></div>
+    <div class="hud-stats">
+      <div class="stat s-love" title="Любовь"><span class="stat-ico">💗</span><div class="bar"><div id="bar-love" style="width:62%"></div></div></div>
+      <div class="stat s-food" title="Сытость"><span class="stat-ico">🍓</span><div class="bar"><div id="bar-food" style="width:55%"></div></div></div>
+      <div class="stat s-mood" title="Настроение"><span class="stat-ico">😊</span><div class="bar"><div id="bar-mood" style="width:70%"></div></div></div>
+      <div class="stat s-clean" title="Чистота"><span class="stat-ico">🫧</span><div class="bar"><div id="bar-clean" style="width:75%"></div></div></div>
+    </div>
     <div class="hud-level">
       <span id="level-ico">🌱</span>
       <div class="hud-level-text">
@@ -83,28 +85,34 @@
     </div>
     <div id="moodlets" class="moodlets"></div>
     <div class="hud-meta">
-      <span id="tb-clock" title="Игровое время">🕗 08:00</span>
       <span id="tb-date">—</span>
+      <span id="tb-clock" title="Игровое время">🕗 08:00</span>
       <span id="tb-weather" title="Погода">☀️</span>
       <span id="tb-streak" title="Дней подряд">🔥 0</span>
     </div>
   </div>
 
-  <div class="hud-actions pop-ui">
-    <button class="action-btn" data-action="pet"><span class="ico">🤲</span><span class="lbl">Погладить</span></button>
-    <button class="action-btn" data-action="feed"><span class="ico">🍓</span><span class="lbl">Покормить</span></button>
-    <button class="action-btn" data-action="play"><span class="ico">🎾</span><span class="lbl">Поиграть</span></button>
-    <button class="action-btn" data-action="brush"><span class="ico">🧼</span><span class="lbl">Почистить</span></button>
-    <button class="action-btn" data-action="gift"><span class="ico">🎁</span><span class="lbl">Подарить</span></button>
-    <button class="action-btn" data-action="photo"><span class="ico">📸</span><span class="lbl">Фото</span></button>
+  <div class="hud-actions pop-ui" role="toolbar" aria-label="Забота о Хэмми">
+    <button class="action-btn" data-action="pet" title="Погладить — любовь и нежность"><span class="ico">🤲</span><span class="lbl">Погладить</span></button>
+    <button class="action-btn" data-action="feed" title="Покормить — сытость и радость"><span class="ico">🍓</span><span class="lbl">Покормить</span></button>
+    <button class="action-btn" data-action="play" title="Поиграть — хорошее настроение"><span class="ico">🎾</span><span class="lbl">Поиграть</span></button>
+    <button class="action-btn" data-action="brush" title="Почистить — чистая шубка"><span class="ico">🧼</span><span class="lbl">Почистить</span></button>
+    <span class="dock-sep" aria-hidden="true"></span>
+    <button class="action-btn" data-action="gift" title="Подарить подарочек"><span class="ico">🎁</span><span class="lbl">Подарить</span></button>
+    <button class="action-btn" data-action="photo" title="Сделать фото на память"><span class="ico">📸</span><span class="lbl">Фото</span></button>
   </div>
 
   <div class="hud-right pop-ui">
-    <button id="achieve-btn" class="icon-btn" title="Достижения">🏅<span id="ach-badge" class="ach-badge hidden"></span></button>
-    <button id="sleep-btn" class="icon-btn" title="Спать до утра">💤</button>
-    <button id="sound-btn" class="icon-btn" title="Звук вкл/выкл">🔊</button>
-    <button id="menu-btn" class="icon-btn" title="Меню">⋯</button>
+    <button id="achieve-btn" class="icon-btn" title="Достижения" aria-label="Достижения">🏅<span id="ach-badge" class="ach-badge hidden"></span></button>
+    <button id="sleep-btn" class="icon-btn" title="Спать до утра" aria-label="Спать до утра">💤</button>
+    <button id="sound-btn" class="icon-btn" title="Звук вкл/выкл" aria-label="Звук">🔊</button>
+    <button id="menu-btn" class="icon-btn menu-open-btn" title="Открыть меню" aria-label="Меню"><span class="menu-ico">☰</span><span class="menu-btn-lbl">Меню</span></button>
   </div>
+
+  <div class="hud-cam pop-ui">
+    <button id="cam-reset" class="icon-btn cam-reset" title="Сбросить ракурс камеры" aria-label="Сбросить ракурс камеры">🧭</button>
+  </div>
+  <div id="cam-hint" class="cam-hint hidden" aria-hidden="true"><span class="cam-hint-ico">🖱️</span><b>Тяни по полянке — повернуть · колесо — ближе</b></div>
 </div>
 
 <!-- ===== Finale banner ===== -->
@@ -130,27 +138,48 @@
 
 <!-- ===== Menu ===== -->
 <div id="menu" class="modal hidden">
-  <div class="modal-card menu-card pop-in">
+  <div class="modal-card menu-card pop-in" role="dialog" aria-label="Меню">
     <button class="modal-close" data-close="menu" aria-label="Закрыть">✕</button>
-    <div class="modal-title">Меню</div>
-    <div class="modal-sub"><span id="menu-clock">День 1 · 08:00</span> · чем займёмся?</div>
-    <div id="menu-story-note" class="menu-story-note"></div>
+    <div class="menu-head">
+      <div>
+        <div class="modal-title">Меню</div>
+        <div class="modal-sub"><span id="menu-clock">День 1 · 08:00</span> · чем займёмся?</div>
+      </div>
+      <div id="menu-story-note" class="menu-story-note"></div>
+    </div>
     <div id="menu-quest" class="quest-banner"></div>
-    <div class="menu-grid">
-      <button class="menu-tile" data-menu="garden"><span class="mi">🌱</span><b>Садик</b><small id="menu-garden-note">грядки и урожай</small></button>
-      <button class="menu-tile" data-menu="kitchen"><span class="mi">🍳</span><b>Кухня</b><small id="menu-kitchen-note">приготовить вкусное</small></button>
-      <button class="menu-tile" data-menu="gather"><span class="mi">🧺</span><b>Собрать</b><small id="menu-gather-note">дары полянки</small></button>
-      <button class="menu-tile" data-menu="fish"><span class="mi">🎣</span><b>Рыбалка</b><small id="menu-fish-note">пруд и поплавок</small></button>
-      <button class="menu-tile" data-menu="shop"><span class="mi">🛒</span><b>Магазин</b><small>семена и лакомства</small></button>
-      <button class="menu-tile" data-menu="bag"><span class="mi">🎒</span><b>Сумочка</b><small id="menu-bag-note">что у нас есть</small></button>
-      <button class="menu-tile" data-menu="house"><span class="mi">🏡</span><b>Домик</b><small id="menu-house-note">выбрать дом</small></button>
-      <button class="menu-tile" data-menu="decor"><span class="mi">🎀</span><b>Украсить</b><small id="menu-decor-note">фонарики и клумбы</small></button>
-      <button class="menu-tile" data-menu="album"><span class="mi">📷</span><b>Фотоальбом</b><small id="menu-album-note">наши снимки</small></button>
-      <button class="menu-tile" data-menu="journal"><span class="mi">📖</span><b>Дневничок</b><small>наша история</small></button>
-      <button class="menu-tile" data-menu="stargame"><span class="mi">🌟</span><b>Звёздный дождь</b><small>мини-игра</small></button>
-      <button class="menu-tile" data-menu="party"><span class="mi">🎂</span><b>Праздник</b><small>устроить просто так</small></button>
-      <button class="menu-tile" data-menu="sleep"><span class="mi">💤</span><b>Спать</b><small id="menu-sleep-note">закончить день</small></button>
-      <button class="menu-tile" data-menu="settings"><span class="mi">⚙️</span><b>Настройки</b><small>имя, дата, сброс</small></button>
+    <div class="menu-sections">
+      <section class="menu-section farm" aria-label="Хозяйство">
+        <div class="menu-sec-title"><span class="ms-ico">🌿</span> Хозяйство <small>сад, кухня и запасы</small></div>
+        <div class="menu-grid">
+          <button class="menu-tile" data-menu="garden"><span class="mi">🌱</span><b>Садик</b><small id="menu-garden-note">грядки и урожай</small></button>
+          <button class="menu-tile" data-menu="kitchen"><span class="mi">🍳</span><b>Кухня</b><small id="menu-kitchen-note">приготовить вкусное</small></button>
+          <button class="menu-tile" data-menu="gather"><span class="mi">🧺</span><b>Собрать</b><small id="menu-gather-note">дары полянки</small></button>
+          <button class="menu-tile" data-menu="fish"><span class="mi">🎣</span><b>Рыбалка</b><small id="menu-fish-note">пруд и поплавок</small></button>
+          <button class="menu-tile" data-menu="shop"><span class="mi">🛒</span><b>Магазин</b><small>семена и лакомства</small></button>
+        </div>
+      </section>
+      <section class="menu-section" aria-label="Уют и память">
+        <div class="menu-sec-title"><span class="ms-ico">🎀</span> Уют и память <small>дом и снимки</small></div>
+        <div class="menu-grid">
+          <button class="menu-tile" data-menu="bag"><span class="mi">🎒</span><b>Сумочка</b><small id="menu-bag-note">что у нас есть</small></button>
+          <button class="menu-tile" data-menu="house"><span class="mi">🏡</span><b>Домик</b><small id="menu-house-note">выбрать дом</small></button>
+          <button class="menu-tile" data-menu="decor"><span class="mi">🎀</span><b>Украсить</b><small id="menu-decor-note">фонарики и клумбы</small></button>
+          <button class="menu-tile" data-menu="album"><span class="mi">📷</span><b>Фотоальбом</b><small id="menu-album-note">наши снимки</small></button>
+        </div>
+      </section>
+      <section class="menu-section" aria-label="Досуг">
+        <div class="menu-sec-title"><span class="ms-ico">✨</span> Досуг <small>история и праздники</small></div>
+        <div class="menu-grid">
+          <button class="menu-tile" data-menu="journal"><span class="mi">📖</span><b>Дневничок</b><small>наша история</small></button>
+          <button class="menu-tile" data-menu="stargame"><span class="mi">🌟</span><b>Звёздный дождь</b><small>мини-игра</small></button>
+          <button class="menu-tile" data-menu="party"><span class="mi">🎂</span><b>Праздник</b><small>устроить просто так</small></button>
+        </div>
+      </section>
+    </div>
+    <div class="menu-foot">
+      <button class="menu-foot-btn menu-sleep" data-menu="sleep"><span class="mi">💤</span><span><b>Спать до утра</b><small id="menu-sleep-note">закончить день</small></span></button>
+      <button class="menu-foot-btn" data-menu="settings"><span class="mi">⚙️</span><span><b>Настройки</b><small>имя, день рождения, графика</small></span></button>
     </div>
   </div>
 </div>

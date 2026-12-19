@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import { buildHamster } from './hamster.js';
 import { buildWorld, updateWorld, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow } from './world.js';
 import { sampleAtmosphere } from './atmosphere.js';
+import {
+  VIEW_DEFAULT, defaultView, wrapYaw, clampPitch, clampZoom, orbitOffset,
+  dragView, zoomFromWheel,
+} from './cameraRig.js';
 import { AudioKit } from './audio.js';
 import { CONFIG } from './config.js';
 import { clamp, lerp, ease, capName, rand01, dear } from './util.js';
@@ -173,10 +177,20 @@ scene.environment = envDay;
 scene.background = new THREE.Color(0xffe9f2);
 scene.fog = new THREE.Fog(0xffe9f2, 24, 48);
 
-const camera = new THREE.PerspectiveCamera(36, 1, .1, 100);
-const CAM_BASE = [9.0, 8.9, 10.5];
-const CAM = { base: new THREE.Vector3(...CAM_BASE), look: new THREE.Vector3(0.0, 0.5, 0.15), zoom: 1, zoomTarget: 1, mouseX: 0, mouseY: 0 };
-camera.position.copy(CAM.base);
+const camera = new THREE.PerspectiveCamera(36, 1, .1, 160);
+// orbit camera state (see cameraRig.js): yaw/pitch/dist around CAM.look + user zoom
+const CAM = {
+  ...defaultView(),
+  look: new THREE.Vector3(0.0, 0.5, 0.15),
+  zoom: 1, zoomTarget: 1, userZoom: 1, distScale: 1,
+  mouseX: 0, mouseY: 0,
+  dragging: false, yawVel: 0, pitchVel: 0, resetting: false,
+};
+{
+  const o = orbitOffset(CAM, 1, 1);
+  camera.position.set(CAM.look.x + o.x, CAM.look.y + o.y, CAM.look.z + o.z);
+  camera.lookAt(CAM.look);
+}
 
 // lights: warm sun + soft fill
 const hemi = new THREE.HemisphereLight(0xfff4e0, 0xf7cfe0, .85); scene.add(hemi);
@@ -236,37 +250,126 @@ const vn = createVN($('#vn'), {
   },
 });
 
-// ---------- gradient sky dome + stars + moon ----------
+// ---------- layered pastel sky dome: gradient + horizon haze + sun/moon halo + drifting clouds + stars ----------
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { uTop: { value: new THREE.Color(0x9ed3ff) }, uBottom: { value: new THREE.Color(0xffeef6) } },
-  vertexShader: 'varying vec3 vP;void main(){vec4 w=modelMatrix*vec4(position,1.0);vP=w.xyz-cameraPosition;gl_Position=projectionMatrix*viewMatrix*w;}',
-  fragmentShader: 'varying vec3 vP;uniform vec3 uTop;uniform vec3 uBottom;void main(){float k=smoothstep(-0.5,0.3,normalize(vP).y);gl_FragColor=vec4(mix(uBottom,uTop,k),1.0);}',
+  uniforms: {
+    uTop: { value: new THREE.Color(0x9ed3ff) },
+    uBot: { value: new THREE.Color(0xffeef6) },
+    uHorizon: { value: new THREE.Color(0xfff0dc) },
+    uSunDir: { value: new THREE.Vector3(.42, .6, .68).normalize() },
+    uSunCol: { value: new THREE.Color(0xfff0cf) },
+    uCloudCol: { value: new THREE.Color(0xffffff) },
+    uCloudShade: { value: new THREE.Color(0xcfe0f4) },
+    uTime: { value: 0 },
+    uNight: { value: 0 },
+    uCloud: { value: .46 },
+    uDay: { value: 1 },
+  },
+  vertexShader: `varying vec3 vDir;
+    void main(){
+      vec4 w = modelMatrix * vec4(position, 1.0);
+      vDir = w.xyz - cameraPosition;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`,
+  fragmentShader: `
+    varying vec3 vDir;
+    uniform vec3 uTop, uBot, uHorizon, uSunDir, uSunCol, uCloudCol, uCloudShade;
+    uniform float uTime, uNight, uCloud, uDay;
+
+    float hash21(vec2 p){
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    float fbm4(vec2 p){
+      float v = 0.0, a = 0.5;
+      for (int i = 0; i < 4; i++) {
+        v += a * vnoise(p);
+        p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.03 + vec2(13.7, 7.1);
+        a *= 0.5;
+      }
+      return v;
+    }
+    float fbm2(vec2 p){
+      return vnoise(p) * 0.6667 + vnoise(mat2(0.80, -0.60, 0.60, 0.80) * p * 2.03 + vec2(4.1, 9.2)) * 0.3333;
+    }
+    float hash31(vec3 p){
+      p = fract(p * 0.1031);
+      p += dot(p, p.yzx + 33.33);
+      return fract((p.x + p.y) * p.z);
+    }
+
+    void main(){
+      vec3 d = normalize(vDir);
+      // The diorama camera looks down at the island, so remap the dome into a "virtual sky":
+      // its horizon hugs the island rim, while the top of the frame reaches the zenith.
+      vec3 sdir = normalize(vec3(d.x, d.y + 0.62, d.z));
+      float vy = sdir.y;
+      float day = 1.0 - uNight;
+      // vertical pastel gradient: pale glow at the rim -> deeper sky toward the top
+      float k = smoothstep(-0.08, 0.55, vy);
+      vec3 col = mix(uBot, uTop, k);
+      // soft horizon haze band hugging the island silhouette
+      col = mix(col, uHorizon, exp(-max(vy, 0.0) * 6.5) * 0.5 * smoothstep(-0.25, 0.02, vy));
+      // sun by day / moon by night along the virtual sky direction
+      float sd = max(dot(sdir, normalize(uSunDir)), 0.0);
+      col += uSunCol * (pow(sd, 7.0) * 0.26 + pow(sd, 42.0) * 0.34) * day * smoothstep(-0.1, 0.15, vy);
+      col = mix(col, vec3(1.0, 0.975, 0.9), smoothstep(0.9990, 0.99955, sd) * day);
+      // moon: soft cool halo + pale disc
+      col += vec3(0.68, 0.76, 1.0) * (pow(sd, 8.0) * 0.22 + pow(sd, 60.0) * 0.36) * uNight * smoothstep(-0.05, 0.2, vy);
+      col = mix(col, vec3(1.0, 0.97, 0.87), smoothstep(0.99915, 0.9996, sd) * uNight);
+      // faint twinkling procedural dust near the zenith
+      if (uNight > 0.01) {
+        vec3 sp = sdir * 150.0;
+        vec3 cell = floor(sp), fp = fract(sp) - 0.5;
+        float rnd = hash31(cell);
+        float star = smoothstep(0.9945, 1.0, rnd) * smoothstep(0.5, 0.04, length(fp));
+        float tw = 0.65 + 0.35 * sin(uTime * 2.6 + rnd * 60.0);
+        col += vec3(1.0, 0.96, 0.9) * star * tw * uNight * 1.3 * smoothstep(0.04, 0.28, vy);
+      }
+      // soft drifting pastel clouds, lit by the sun (moonlit blue at night)
+      if (vy > 0.015) {
+        vec2 p = sdir.xz / (vy + 0.16) * 0.62;
+        p += vec2(uTime * 0.0095, uTime * 0.004);
+        float dens = fbm4(p) * 0.74 + fbm2(p * 2.15 + vec2(5.2, 1.3) - vec2(uTime * 0.014, uTime * 0.005)) * 0.26;
+        float th = 1.0 - uCloud;
+        float c = smoothstep(th, th + 0.11, dens);
+        c *= smoothstep(0.015, 0.14, vy) * (1.0 - smoothstep(0.86, 1.0, vy) * 0.45);
+        float lit = clamp(0.34 + 0.5 * smoothstep(0.3, 0.95, dens) + 0.3 * pow(sd, 1.5), 0.0, 1.0);
+        vec3 cc = mix(uCloudShade, uCloudCol, lit);
+        cc += uSunCol * pow(sd, 3.0) * 0.18 * day;
+        cc = mix(cc, vec3(0.58, 0.64, 0.9), uNight * 0.6);
+        col = mix(col, cc, c * 0.9);
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }`,
 });
-const skyDome = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 18), skyMat); skyDome.renderOrder = -2; scene.add(skyDome);
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(70, 40, 24), skyMat);
+skyDome.renderOrder = -3; skyDome.frustumCulled = false; scene.add(skyDome);
 const starTex = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
   const g = x.createRadialGradient(32, 32, 1, 32, 32, 30); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.35, 'rgba(255,250,240,.8)'); g.addColorStop(1, 'rgba(255,250,240,0)');
   x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
 })();
 const stars = (() => {
-  const N = 280, pos = new Float32Array(N * 3);
+  const N = 280, R = 50, pos = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) {
-    const a = Math.random() * Math.PI * 2, e = Math.random() * 0.50 - 0.46;
-    pos[i * 3] = Math.cos(a) * Math.cos(e) * 52; pos[i * 3 + 1] = Math.sin(e) * 52; pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * 52;
+    // spread over the virtual sky band that is visible around the island (and up when tilting)
+    const a = Math.random() * Math.PI * 2, e = Math.random() * 0.98 - 0.60;
+    pos[i * 3] = Math.cos(a) * Math.cos(e) * R; pos[i * 3 + 1] = Math.sin(e) * R; pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * R;
   }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: starTex, size: 1.15, transparent: true, opacity: 0, depthWrite: false, fog: false, sizeAttenuation: true, blending: THREE.AdditiveBlending }));
-  pts.renderOrder = -1; scene.add(pts); return pts;
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: starTex, size: 1.05, transparent: true, opacity: 0, depthWrite: false, fog: false, sizeAttenuation: true, blending: THREE.AdditiveBlending }));
+  pts.renderOrder = -1; pts.frustumCulled = false; scene.add(pts); return pts;
 })();
-const moonTex = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
-  let g = x.createRadialGradient(64, 64, 8, 64, 64, 64); g.addColorStop(0, 'rgba(255,250,225,.85)'); g.addColorStop(.5, 'rgba(255,244,214,.28)'); g.addColorStop(1, 'rgba(255,244,214,0)');
-  x.fillStyle = g; x.fillRect(0, 0, 128, 128); g = x.createRadialGradient(56, 56, 4, 64, 64, 32); g.addColorStop(0, '#fffbe8'); g.addColorStop(.85, '#f5e9c4'); g.addColorStop(1, 'rgba(245,233,196,0)');
-  x.fillStyle = g; x.beginPath(); x.arc(64, 64, 32, 0, 7); x.fill(); return new THREE.CanvasTexture(c);
-})();
-const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTex, transparent: true, opacity: 0, depthWrite: false, fog: false }));
-moon.scale.setScalar(4); moon.position.set(-9, -.2, -17); scene.add(moon);
 
 // ---------- holdable props ----------
 function makeStrawberry() {
@@ -329,22 +432,73 @@ function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   const portraitBoost = (h > w) ? 1.65 : 1;
-  CAM.base.set(...CAM_BASE).multiplyScalar((w < 640 ? 1.24 : 1) * portraitBoost);
+  CAM.distScale = (w < 640 ? 1.24 : 1) * portraitBoost;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
 
-// ---------- camera parallax + zoom ----------
-addEventListener('pointermove', e => { CAM.mouseX = (e.clientX / innerWidth - .5) * 2; CAM.mouseY = (e.clientY / innerHeight - .5) * 2; });
+// ---------- orbit camera: drag to rotate, wheel / pinch to zoom, gentle idle drift ----------
+function resetView(instant = false) {
+  CAM.yawVel = 0; CAM.pitchVel = 0; CAM.zoomTarget = 1;
+  if (instant) {
+    CAM.yaw = VIEW_DEFAULT.yaw; CAM.pitch = VIEW_DEFAULT.pitch; CAM.dist = VIEW_DEFAULT.dist;
+    CAM.userZoom = 1; CAM.resetting = false;
+  } else if (Math.abs(wrapYaw(VIEW_DEFAULT.yaw - CAM.yaw)) > .002 || Math.abs(CAM.pitch - VIEW_DEFAULT.pitch) > .002 || Math.abs(CAM.userZoom - 1) > .003 || CAM.zoomTarget !== 1) {
+    CAM.resetting = true; audio.pop();
+  }
+}
 const _camT = new THREE.Vector3();
+function snapCamera() {
+  // place the camera exactly at the current orbit state (used by reset(instant) and QA helpers)
+  CAM.zoom = CAM.userZoom;
+  const o = orbitOffset(CAM, CAM.zoom, CAM.distScale);
+  camera.position.set(CAM.look.x + o.x, CAM.look.y + o.y, CAM.look.z + o.z);
+  camera.lookAt(CAM.look);
+}
+function setView(v = {}, instant = true) {
+  if (Number.isFinite(v.yaw)) CAM.yaw = wrapYaw(v.yaw);
+  if (Number.isFinite(v.pitch)) CAM.pitch = clampPitch(v.pitch);
+  if (Number.isFinite(v.dist)) CAM.dist = Math.max(6.5, v.dist);
+  if (Number.isFinite(v.zoom)) { CAM.userZoom = clampZoom(v.zoom); CAM.zoomTarget = v.zoom; }
+  CAM.yawVel = CAM.pitchVel = 0; CAM.resetting = false;
+  if (instant) snapCamera();
+}
 function updateCamera(dt) {
-  CAM.zoom = lerp(CAM.zoom, CAM.zoomTarget, 1 - Math.pow(.002, dt));
-  // gentle idle "breathing" drift so the diorama never feels frozen
+  // orbit inertia after a flick (decays quickly so the view settles)
+  if (!CAM.dragging && !CAM.resetting && (CAM.yawVel || CAM.pitchVel)) {
+    CAM.yaw = wrapYaw(CAM.yaw + CAM.yawVel * dt);
+    CAM.pitch = clampPitch(CAM.pitch + CAM.pitchVel * dt);
+    const damp = Math.pow(.015, dt);
+    CAM.yawVel *= damp; CAM.pitchVel *= damp;
+    if (Math.abs(CAM.yawVel) < .002) CAM.yawVel = 0;
+    if (Math.abs(CAM.pitchVel) < .002) CAM.pitchVel = 0;
+  }
+  // smooth glide back to the default framing (camera reset button)
+  if (CAM.resetting) {
+    const k = 1 - Math.pow(.0002, dt);
+    const dy = wrapYaw(VIEW_DEFAULT.yaw - CAM.yaw);
+    CAM.yaw = wrapYaw(CAM.yaw + dy * k);
+    CAM.pitch += (VIEW_DEFAULT.pitch - CAM.pitch) * k;
+    CAM.userZoom += (1 - CAM.userZoom) * k;
+    if (Math.abs(dy) < .002 && Math.abs(CAM.pitch - VIEW_DEFAULT.pitch) < .002 && Math.abs(CAM.userZoom - 1) < .003) {
+      CAM.yaw = VIEW_DEFAULT.yaw; CAM.pitch = VIEW_DEFAULT.pitch; CAM.userZoom = 1; CAM.resetting = false;
+    }
+  }
+  CAM.zoom = lerp(CAM.zoom, CAM.zoomTarget * CAM.userZoom, 1 - Math.pow(.002, dt));
+  // gentle idle "breathing" drift + subtle parallax so the diorama never feels frozen
   const t = performance.now(), sway = Math.sin(t * .00042), sway2 = Math.cos(t * .00029);
-  const px = CAM.base.x + CAM.mouseX * .8 + sway2 * .09, py = CAM.base.y - CAM.mouseY * .45 + sway * .07, pz = CAM.base.z + CAM.mouseX * .35 + sway * .06;
-  _camT.set(px, py, pz).sub(CAM.look).multiplyScalar(1 / CAM.zoom).add(CAM.look);
+  const par = CAM.dragging ? .2 : 1;
+  const off = orbitOffset(CAM, CAM.zoom, CAM.distScale);
+  _camT.set(
+    CAM.look.x + off.x + CAM.mouseX * .3 * par + sway2 * .08,
+    CAM.look.y + off.y - CAM.mouseY * .18 * par + sway * .06,
+    CAM.look.z + off.z + CAM.mouseX * .12 * par + sway * .05,
+  );
   camera.position.lerp(_camT, 1 - Math.pow(.0001, dt));
   camera.lookAt(CAM.look);
+  // keep the sky dome and star shell centred on the camera while orbiting
+  skyDome.position.copy(camera.position);
+  stars.position.copy(camera.position);
 }
 
 // ---------- hamster screen position for bubble ----------
@@ -1541,7 +1695,8 @@ function openMenu() {
 }
 
 // =================== DAY / NIGHT (game clock, no real time) ===================
-const _sunDir = new THREE.Vector3();
+const _sunDir = new THREE.Vector3(), _skySun = new THREE.Vector3();
+const _skyC1 = new THREE.Color(), _skyC2 = new THREE.Color(), _skyWhite = new THREE.Color(0xffffff);
 let nightLightsOn = false, vignetteLast = -1;
 const NIGHT_FALL_HOUR = 20.5; // the 20:00 story scene plays in sunset light; twilight falls at 20:30
 
@@ -1653,7 +1808,20 @@ function updateDayNight(dt) {
   const day = P.daylight, nf = P.stars;
 
   // sky dome, background, fog
-  skyMat.uniforms.uTop.value.setHex(P.top); skyMat.uniforms.uBottom.value.setHex(P.bot);
+  const su = skyMat.uniforms;
+  su.uTop.value.setHex(P.top); su.uBot.value.setHex(P.bot);
+  su.uDay.value = day; su.uNight.value = nf;
+  su.uTime.value = performance.now() / 1000;
+  _skyC1.setHex(P.bot); _skyC2.setHex(P.sun);
+  su.uHorizon.value.copy(_skyC1).lerp(_skyC2, .32 + .12 * day);
+  _skyC1.setHex(P.sun); su.uSunCol.value.copy(_skyC1);
+  _skyC1.setHex(P.sun).lerp(_skyWhite, .26 + .42 * day);
+  su.uCloudCol.value.copy(_skyC1);
+  _skyC1.setHex(P.top).lerp(_skyC2.setHex(P.bot), .45).multiplyScalar(.82 + .1 * day);
+  su.uCloudShade.value.copy(_skyC1);
+  su.uCloud.value = .52 + (P.glow || 0) * 1.0;
+  skyDome.position.copy(camera.position);
+  stars.position.copy(camera.position);
   scene.background.setHex(P.bot);
   scene.fog.color.setHex(P.fog); scene.fog.near = P.fogNear; scene.fog.far = P.fogFar;
 
@@ -1663,6 +1831,10 @@ function updateDayNight(dt) {
   const elev = lerp(.22, 1.12, P.el), hz = Math.cos(elev) * 15;
   _sunDir.set(Math.cos(P.az) * hz, Math.sin(elev) * 15 + 1.2, Math.sin(P.az) * hz);
   sun.position.copy(_sunDir);
+  // virtual sky sun / moon: place it on the far side of the island so it shows in the default view
+  const skyAz = P.az + Math.PI, skyEl = lerp(.30, .42, clamp((P.el - .22) / .9, 0, 1));
+  _skySun.set(Math.cos(skyAz) * Math.cos(skyEl), skyEl, Math.sin(skyAz) * Math.cos(skyEl)).normalize();
+  su.uSunDir.value.copy(_skySun);
   fill.color.setHex(P.fill); fill.intensity = P.fillI * .85;
   rim.intensity = .14 + .4 * day;
   renderer.toneMappingExposure = P.exp * .97;
@@ -1675,7 +1847,6 @@ function updateDayNight(dt) {
   for (const { m, base } of envMats) m.envMapIntensity = base * envK;
 
   stars.material.opacity = nf * (.72 + .28 * Math.sin(performance.now() / 430));
-  moon.material.opacity = nf * .95;
   particles.material.uniforms.uTint.value.setHex(day > .4 ? 0xfff3d6 : 0xbcc8ff);
   W._night = nf;
   // far clouds & pond pick up the same pastel mood (keeps shader/basic materials from glowing at night)
@@ -2028,23 +2199,123 @@ function rayHits(obj, e) {
   ray.setFromCamera(m2, camera);
   return ray.intersectObject(obj, true).length > 0;
 }
-canvas.addEventListener('pointerdown', e => {
+// ---------- diorama input: tap to interact, drag to orbit, wheel / pinch to zoom ----------
+const ptrs = new Map();
+let dragState = null, pinchState = null;
+let camHintShown = false, camHintTimer = null;
+function hideCamHint() {
+  const h = $('#cam-hint'); if (h && !h.classList.contains('hidden')) h.classList.add('hidden');
+}
+function showCamHint() {
+  if (camHintShown) return;
+  const h = $('#cam-hint'); if (!h) return;
+  camHintShown = true;
+  const t = h.querySelector('b');
+  if (t) t.textContent = isMobile() ? 'Проведи по полянке — повернуть' : 'Тяни по полянке — повернуть · колесо — ближе';
+  h.classList.remove('hidden');
+  requestAnimationFrame(() => h.classList.add('show'));
+  clearTimeout(camHintTimer);
+  camHintTimer = setTimeout(hideCamHint, 8500);
+}
+function handleCanvasTap(e) {
   if (G.phase !== 'free' || anyOverlayOpen() || G.busy) return;
   if (rayHits(hammy.root, e)) { reactClick(); return; }
   if (W.friends) for (const f of Object.values(W.friends)) if (f.visible && rayHits(f, e)) { f.userData.react?.(); audio.pop(); return; }
   if (W.mailbox && rayHits(W.mailbox, e)) { openLetter(); return; }
   if (W.garden && rayHits(W.garden, e)) { openGarden(); return; }
+}
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (G.phase !== 'free') return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  if (ptrs.size === 1) {
+    dragState = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, tm: performance.now(), t: performance.now(), moved: false };
+    pinchState = null;
+    CAM.yawVel = 0; CAM.pitchVel = 0; CAM.resetting = false;
+  } else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()];
+    pinchState = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), zoom: CAM.userZoom };
+    if (dragState) dragState.moved = true;
+    CAM.dragging = true; CAM.yawVel = 0; CAM.pitchVel = 0;
+    hideCamHint();
+  }
 });
 canvas.addEventListener('pointermove', e => {
-  if (G.phase === 'free' && !G.night && rayHits(hammy.root, e)) {
-    const s = hamsterScreen(); hammy.lookAt((e.clientX - s.x) / 160, (s.y - e.clientY) / 160);
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinchState && ptrs.size >= 2) {
+    const [a, b] = [...ptrs.values()];
+    CAM.userZoom = clampZoom(pinchState.zoom * Math.hypot(a.x - b.x, a.y - b.y) / pinchState.d);
+    CAM.resetting = false;
+    return;
   }
-  // hover affordance: pointer cursor over everything clickable in the diorama
+  if (dragState && e.pointerId === dragState.id) {
+    const now = performance.now();
+    const dx = e.clientX - dragState.lx, dy = e.clientY - dragState.ly;
+    dragState.lx = e.clientX; dragState.ly = e.clientY;
+    if (!dragState.moved && Math.hypot(e.clientX - dragState.sx, e.clientY - dragState.sy) > 6) {
+      dragState.moved = true; CAM.dragging = true; hideCamHint();
+      canvas.style.cursor = 'grabbing';
+    }
+    if (dragState.moved) {
+      const dtm = Math.max(8, now - dragState.tm) / 1000;
+      const next = dragView(CAM, dx, dy);
+      CAM.yaw = next.yaw; CAM.pitch = next.pitch;
+      // flick velocity for a little after-drag glide
+      CAM.yawVel = clamp(CAM.yawVel * .55 + (-dx * .0062 / dtm) * .45, -4.5, 4.5);
+      CAM.pitchVel = clamp(CAM.pitchVel * .55 + (dy * .0042 / dtm) * .45, -2.5, 2.5);
+      dragState.tm = now;
+      CAM.resetting = false;
+      return;
+    }
+  }
+  if (e.pointerType === 'touch') return;
+  // hover: hamster follows the pointer + pointer cursor over clickable things
   if (G.phase === 'free' && !anyOverlayOpen() && !G.busy) {
+    if (!G.night && rayHits(hammy.root, e)) {
+      const s = hamsterScreen(); hammy.lookAt((e.clientX - s.x) / 160, (s.y - e.clientY) / 160);
+    }
     const friendsHit = W.friends && Object.values(W.friends).some(f => f.visible && rayHits(f, e));
     const hit = rayHits(hammy.root, e) || (W.mailbox && rayHits(W.mailbox, e)) || (W.garden && rayHits(W.garden, e)) || friendsHit;
-    if (canvas.style.cursor !== (hit ? 'pointer' : '')) canvas.style.cursor = hit ? 'pointer' : '';
-  } else if (canvas.style.cursor) canvas.style.cursor = '';
+    const want = hit ? 'pointer' : 'grab';
+    if (canvas.style.cursor !== want) canvas.style.cursor = want;
+  } else if (canvas.style.cursor && canvas.style.cursor !== 'grabbing') canvas.style.cursor = '';
+});
+function endPointer(e, cancelled) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+  if (ptrs.size < 2) pinchState = null;
+  if (dragState && e.pointerId === dragState.id) {
+    const ds = dragState; dragState = null; CAM.dragging = false;
+    if (!cancelled && !ds.moved && performance.now() - ds.t < 650) handleCanvasTap(e);
+    else if (performance.now() - ds.tm > 90) { CAM.yawVel = 0; CAM.pitchVel = 0; }
+  }
+  if (ptrs.size === 1) {
+    // keep rotating with the remaining finger after a pinch
+    const [[id, p]] = [...ptrs.entries()];
+    dragState = { id, sx: p.x, sy: p.y, lx: p.x, ly: p.y, tm: performance.now(), t: performance.now(), moved: true };
+  }
+  if (canvas.style.cursor === 'grabbing') canvas.style.cursor = ptrs.size ? 'grabbing' : '';
+}
+canvas.addEventListener('pointerup', e => endPointer(e, false));
+canvas.addEventListener('pointercancel', e => endPointer(e, true));
+// never leave a stale finger/pointer captured when the tab loses focus
+addEventListener('blur', () => {
+  ptrs.clear(); pinchState = null; dragState = null; CAM.dragging = false;
+  if (canvas.style.cursor === 'grabbing') canvas.style.cursor = '';
+});
+canvas.addEventListener('wheel', e => {
+  if (G.phase !== 'free' || anyOverlayOpen()) return;
+  e.preventDefault();
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  CAM.userZoom = zoomFromWheel(CAM.userZoom, dy);
+  CAM.resetting = false; hideCamHint();
+}, { passive: false });
+
+addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') { CAM.mouseX = 0; CAM.mouseY = 0; return; }
+  CAM.mouseX = (e.clientX / innerWidth - .5) * 2; CAM.mouseY = (e.clientY / innerHeight - .5) * 2;
 });
 
 // =================== UI EVENT BINDINGS ===================
@@ -2101,6 +2372,21 @@ function initEvents() {
   $('#sleep-btn').addEventListener('click', () => {
     if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy) return;
     doSleep(false);
+  });
+  const camResetBtn = $('#cam-reset');
+  if (camResetBtn) camResetBtn.addEventListener('click', () => {
+    if (G.phase !== 'free' || anyOverlayOpen()) return;
+    resetView(false); hideCamHint();
+  });
+  // Escape closes the topmost panel (except the daily letter / star game / VN)
+  addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || G.vnOpen) return;
+    const open = document.querySelector('.modal:not(.hidden), #photo-card:not(.hidden)');
+    if (!open) return;
+    if (open.id === 'letter-modal' || open.id === 'photo-card') return;
+    closeModal('#' + open.id);
+    if (open.id === 'achieve') { achPending = 0; $('#ach-badge').classList.add('hidden'); }
+    if (open.id === 'seed-picker') G.wizardPlot = -1;
   });
 
   // menu tiles
@@ -2224,6 +2510,8 @@ function tickBody(dt, time) {
   }
   updateStarGame(dt);
   updateFishGame(dt);
+  // one-time camera hint once the player can actually play freely
+  if (G.phase === 'free' && !G.vnOpen && !G.storyBusy && !G.busy && G.state && !camHintShown) showCamHint();
   // periodic UI refresh
   G.hudTimer -= dt;
   if (G.hudTimer <= 0 && G.state) { G.hudTimer = .5; syncHUD(); }
@@ -2312,6 +2600,7 @@ if (DEBUG) {
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
     checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget, updateDayNight,
     pickHamsterAt(x, y) { return rayHits(hammy.root, { clientX: x, clientY: y }); },
+    resetView, showCamHint, hideCamHint, setView, snapCamera,
     stepWorld(dt = .05, time = 0) { W.hammyPos = hammy.root.position; updateWorld(W, time, dt); },
     renderFrame() { const t = performance.now(); renderer.render(scene, camera); return performance.now() - t; },
   };

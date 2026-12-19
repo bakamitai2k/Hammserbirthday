@@ -65,24 +65,49 @@ function makeTex(canvas, repX = 1, repY = 1) {
 }
 function grassTexture() {
   if (_grassTex) return _grassTex;
-  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
   const rnd = seededRng(20261218);
-  x.fillStyle = '#73c75f'; x.fillRect(0, 0, 256, 256);
-  // soft mottled lawn patches
-  for (let i = 0; i < 46; i++) {
-    const px = rnd() * 256, py = rnd() * 256, r = 16 + rnd() * 40;
-    const g = x.createRadialGradient(px, py, 0, px, py, r);
-    g.addColorStop(0, rnd() < .5 ? 'rgba(150,218,112,.22)' : 'rgba(78,160,74,.20)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = g; x.fillRect(px - r, py - r, r * 2, r * 2);
+  x.fillStyle = '#73c75f'; x.fillRect(0, 0, S, S);
+  // Draw each feature plus wrapped copies near the borders so the tile repeats seamlessly
+  // (no clipped patches -> no visible square tile grid on the lawn).
+  const wrap = (px, py, r, fn) => {
+    for (let ox = -S; ox <= S; ox += S) for (let oy = -S; oy <= S; oy += S) {
+      const cx = px + ox, cy = py + oy;
+      if (cx + r < 0 || cx - r > S || cy + r < 0 || cy - r > S) continue;
+      fn(cx, cy);
+    }
+  };
+  // soft mottled lawn patches (wrapped, low-contrast)
+  for (let i = 0; i < 64; i++) {
+    const px = rnd() * S, py = rnd() * S, r = 34 + rnd() * 76;
+    const col = rnd() < .5 ? '150,218,112' : '78,160,74';
+    const a = (.10 + rnd() * .10).toFixed(3);
+    wrap(px, py, r, (cx, cy) => {
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(1, `rgba(${col},0)`);
+      x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+    });
   }
-  // tiny blades + clover dots (soft, low-contrast so the lawn stays calm)
-  for (let i = 0; i < 240; i++) {
-    const px = rnd() * 256, py = rnd() * 256;
-    x.strokeStyle = rnd() < .55 ? 'rgba(176,234,132,.34)' : 'rgba(66,142,66,.26)';
-    x.lineWidth = 1.1; x.beginPath(); x.moveTo(px, py); x.lineTo(px + (rnd() - .5) * 5, py - 3 - rnd() * 5); x.stroke();
+  // tiny grass blades
+  for (let i = 0; i < 640; i++) {
+    const px = rnd() * S, py = rnd() * S, bh = 4 + rnd() * 6, dx = (rnd() - .5) * 5;
+    const lw = 1.2 + rnd() * .8;
+    const style = rnd() < .55
+      ? `rgba(176,234,132,${(.18 + rnd() * .14).toFixed(3)})`
+      : `rgba(66,142,66,${(.14 + rnd() * .12).toFixed(3)})`;
+    wrap(px, py, 14, (cx, cy) => {
+      x.strokeStyle = style; x.lineWidth = lw; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx + dx, cy - bh); x.stroke();
+    });
   }
-  _grassTex = makeTex(c, 4, 4); return _grassTex;
+  // sparse soft clover / light flecks
+  for (let i = 0; i < 110; i++) {
+    const px = rnd() * S, py = rnd() * S, r = 1.4 + rnd() * 2.4;
+    const style = rnd() < .5 ? 'rgba(214,246,170,.26)' : 'rgba(58,128,62,.20)';
+    wrap(px, py, r + 2, (cx, cy) => { x.fillStyle = style; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill(); });
+  }
+  _grassTex = makeTex(c, 5, 5); return _grassTex;
 }
 function roofTexture() {
   if (_roofTex) return _roofTex;
@@ -312,14 +337,13 @@ function buildHouse(){
   for (const s of [-1, 1]) {
     const slab = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.74, .11, 2.04), roofMat));
     slab.position.set(s * .60, 1.90, 0); slab.rotation.z = -s * ang; g.add(slab);
-    // eave trim
-    const eave = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.82, .07, .09), roofDark));
-    eave.position.set(s * 1.19, 1.35, 1.0); g.add(eave);
-    const eave2 = eave.clone(); eave2.position.z = -1.0; g.add(eave2);
-    // wooden bargeboards on the gable side
-    const board = new THREE.Mesh(new THREE.BoxGeometry(1.7, .055, .075), woodDark);
-    board.position.set(s * .58, 1.91, 1.02); board.rotation.z = -s * ang; g.add(board);
-    const board2 = board.clone(); board2.position.z = -1.02; g.add(board2);
+    // eave fascia: a short trim running along the roof edge (no beams poking out sideways)
+    const eave = shadow(new THREE.Mesh(new THREE.BoxGeometry(.085, .11, 2.09), roofDark));
+    eave.position.set(s * 1.25, 1.325, 0); g.add(eave);
+    // wooden bargeboards framing the gable edges
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.68, .055, .06), woodDark);
+    board.position.set(s * .58, 1.905, 1.045); board.rotation.z = -s * ang; g.add(board);
+    const board2 = board.clone(); board2.position.z = -1.045; g.add(board2);
   }
   const ridge = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, 2.08, 12), roofDark);
   ridge.rotation.x = Math.PI / 2; ridge.position.y = 2.44; g.add(ridge);
@@ -431,29 +455,31 @@ function buildStrawberryHouse(){
   stem.position.set(.02, 2.62, 0); stem.rotation.z = .2; g.add(stem);
   const stemTop = new THREE.Mesh(new THREE.SphereGeometry(.085, 10, 8), M(0x439c3d, { rough: .9 })); stemTop.position.set(.07, 2.83, 0); g.add(stemTop);
 
-  // arched pink door with a cream frame, planks and a golden knob
-  const frame = archMesh(.78, 1.16, .39, .06, M(0xffc9d7, { rough: .85 })); frame.position.set(0, .05, 1.05); g.add(frame);
-  const door = archMesh(.62, 1.06, .31, .07, M(0xff9ab7, { rough: .55, env: .9 })); door.position.set(0, .06, 1.09); g.add(door);
-  for (const px of [-.14, .0, .14]) {
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(.016, .72, .02), M(0xe87fa4, { rough: .8 }));
-    plank.position.set(px, .48, 1.175); g.add(plank);
+  // rounded berry-coloured entry porch: a flat arched projection so the whole door sits proud of the berry
+  const portal = shadow(archMesh(1.0, 1.34, .5, .52, berryMat)); portal.position.set(0, .05, .84); g.add(portal);
+  // arched pink door with a cream-pink frame, planks and a golden knob
+  const frame = shadow(archMesh(.84, 1.18, .42, .07, M(0xffc9d7, { rough: .85 }))); frame.position.set(0, .05, 1.37); g.add(frame);
+  const door = archMesh(.64, 1.04, .32, .06, M(0xff9ab7, { rough: .55, env: .9 })); door.position.set(0, .08, 1.45); g.add(door);
+  for (const px of [-.15, .0, .15]) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(.018, .66, .02), M(0xe87fa4, { rough: .8 }));
+    plank.position.set(px, .49, 1.542); g.add(plank);
   }
-  const knobD = new THREE.Mesh(new THREE.SphereGeometry(.045, 12, 10), M(0xf5c860, { rough: .35, metal: .35 })); knobD.position.set(.19, .52, 1.19); g.add(knobD);
-  const step = shadow(new THREE.Mesh(new THREE.BoxGeometry(.9, .1, .38), M(0xffd4df, { rough: .9 }))); step.position.set(0, .05, 1.32); g.add(step);
+  const knobD = new THREE.Mesh(new THREE.SphereGeometry(.045, 12, 10), M(0xf5c860, { rough: .35, metal: .35 })); knobD.position.set(.2, .55, 1.555); g.add(knobD);
+  const step = shadow(new THREE.Mesh(new THREE.BoxGeometry(.98, .1, .42), M(0xffd4df, { rough: .9 }))); step.position.set(0, .05, 1.36); g.add(step);
 
-  // round window with a pink frame and cross bars
-  const winG = new THREE.Group(); winG.position.set(.66, 1.42, .94); winG.rotation.y = .62; g.add(winG);
+  // round window with a pink frame and cross bars, sitting on the berry surface
+  const winG = new THREE.Group(); winG.position.set(.776, 1.42, 1.085); winG.rotation.y = .62; g.add(winG);
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(.24, .24, .07, 22), M(0xffe8b6, { rough: .3, emissive: 0xffcf82, emissiveIntensity: .8, env: 1.1 }));
   glass.rotation.x = Math.PI / 2; winG.add(glass);
   const winFrame = new THREE.Mesh(new THREE.TorusGeometry(.24, .05, 10, 24), M(0xffd3df, { rough: .8 })); winG.add(winFrame);
   for (const [w, h] of [[.42, .032], [.032, .42]]) {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, .03), M(0xffb7cc, { rough: .8 })); bar.position.z = .03; winG.add(bar);
   }
-  const winGlow = makeGlow(0xffd9a0, 1.8, 0); winGlow.position.set(.82, 1.42, 1.12); g.add(winGlow);
+  const winGlow = makeGlow(0xffd9a0, 1.6, 0); winGlow.position.set(0, 0, .22); winG.add(winGlow);
   g.userData.winGlow = winGlow;
 
-  // tiny round side window on the left
-  const side = new THREE.Group(); side.position.set(-.72, 1.16, .84); side.rotation.y = -.6; g.add(side);
+  // tiny round side window on the left, also flush on the berry surface
+  const side = new THREE.Group(); side.position.set(-.766, 1.22, 1.121); side.rotation.y = -.6; g.add(side);
   const sideGlass = new THREE.Mesh(new THREE.CylinderGeometry(.14, .14, .06, 18), M(0xffe8b6, { rough: .3, emissive: 0xffcf82, emissiveIntensity: .7 }));
   sideGlass.rotation.x = Math.PI / 2; side.add(sideGlass);
   const sideFrame = new THREE.Mesh(new THREE.TorusGeometry(.14, .035, 8, 18), M(0xffd3df, { rough: .8 })); side.add(sideFrame);
