@@ -153,7 +153,10 @@ function groundDisc(k, y, mat, seg = 128, down = false) {
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i), vy = pos.getY(i), r = Math.hypot(vx, vy);
     if (r < 1e-4) continue;
-    const s = islandR(Math.atan2(vy, vx), k) / r;
+    // match the island outline in WORLD space: the up-facing disc is rotated -90° about X,
+    // which mirrors local Y into world Z, so its angle is negated (down-facing disc is not mirrored)
+    const a = Math.atan2(vy, vx) * (down ? 1 : -1);
+    const s = islandR(a, k) / r;
     pos.setXY(i, vx * s, vy * s);
   }
   pos.needsUpdate = true; geo.computeVertexNormals();
@@ -161,13 +164,15 @@ function groundDisc(k, y, mat, seg = 128, down = false) {
   m.rotation.x = down ? Math.PI / 2 : -Math.PI / 2; m.position.y = y;
   m.receiveShadow = !down; return m;
 }
-function blobBand(topY, botY, k, mat, { bulge = 1.03, rows = 5, seg = 128 } = {}) {
+function blobBand(topY, botY, k, mat, { bulge = 1.03, rows = 5, seg = 128, kBot = null } = {}) {
   const pos = [], uv = [], idx = [];
+  const kb = kBot == null ? k : kBot;
   for (let j = 0; j < rows; j++) {
     const v = j / (rows - 1), y = topY + (botY - topY) * v;
     const bk = 1 + (bulge - 1) * Math.sin(v * Math.PI);
+    const kk = k + (kb - k) * v; // taper between seam radii so adjacent layers meet flush
     for (let i = 0; i <= seg; i++) {
-      const a = i / seg * Math.PI * 2, r = islandR(a, k) * bk;
+      const a = i / seg * Math.PI * 2, r = islandR(a, kk) * bk;
       pos.push(Math.cos(a) * r, y, Math.sin(a) * r); uv.push(i / seg * 8, v * 2);
     }
   }
@@ -252,12 +257,13 @@ function buildGround(){
   const grassTop = groundDisc(1.0, GROUND_Y + 0.004, new THREE.MeshStandardMaterial({ map: grassTexture(), color: 0xffffff, roughness: 1, envMapIntensity: .3 }));
   g.add(grassTop);
   // rounded grass lip
-  g.add(blobBand(GROUND_Y + 0.002, GROUND_Y - 0.40, 1.0, M(0x5eb552, { rough: 1 }), { bulge: 1.012, rows: 4 }));
-  // earthy strata: warm terracotta, cream clay, deep umber base
-  g.add(blobBand(GROUND_Y - 0.40, GROUND_Y - 0.90, 0.986, M(0xc98a5c, { rough: 1 }), { bulge: 1.04, rows: 5 }));
-  g.add(blobBand(GROUND_Y - 0.90, GROUND_Y - 1.32, 0.925, M(0xe6bb8c, { rough: 1 }), { bulge: 1.04, rows: 5 }));
-  g.add(blobBand(GROUND_Y - 1.32, GROUND_Y - 1.70, 0.80, M(0xb27551, { rough: 1 }), { bulge: 1.035, rows: 5 }));
-  g.add(groundDisc(0.66, GROUND_Y - 1.705, M(0x8d5a3e, { rough: 1 }), 96, true));
+  g.add(blobBand(GROUND_Y + 0.004, GROUND_Y - 0.40, 1.0, M(0x5eb552, { rough: 1 }), { bulge: 1.012, rows: 4 }));
+  // earthy strata: warm terracotta, cream clay, deep umber base.
+  // Each layer starts at the exact radius where the previous one ends, so there are no gaps/holes.
+  g.add(blobBand(GROUND_Y - 0.40, GROUND_Y - 0.90, 1.0, M(0xc98a5c, { rough: 1 }), { bulge: 1.032, rows: 5, kBot: 0.95 }));
+  g.add(blobBand(GROUND_Y - 0.90, GROUND_Y - 1.32, 0.95, M(0xe6bb8c, { rough: 1 }), { bulge: 1.032, rows: 5, kBot: 0.88 }));
+  g.add(blobBand(GROUND_Y - 1.32, GROUND_Y - 1.70, 0.88, M(0xb27551, { rough: 1 }), { bulge: 1.02, rows: 5, kBot: 0.78 }));
+  g.add(groundDisc(0.78, GROUND_Y - 1.70, M(0x8d5a3e, { rough: 1 }), 96, true));
   // sandy paths
   g.add(buildPaths());
 
@@ -1517,7 +1523,7 @@ function buildPond(){
     }
   }
   g.add(bridge);
-  g.userData={waterMat,bridge};
+  g.userData={waterMat,bridge,water};
   return g;
 }
 

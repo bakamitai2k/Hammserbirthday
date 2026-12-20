@@ -88,8 +88,14 @@ export function formatClock(date) {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+export const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
 export function formatDateRu(date) {
   return `${date.getDate()} ${MONTHS_GEN[date.getMonth()]}, ${WEEKDAYS[date.getDay()]}`;
+}
+
+export function formatDateShortRu(date) {
+  return `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]}`;
 }
 
 // deterministic daily weather; birthday is always sunny

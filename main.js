@@ -12,7 +12,7 @@ import { CONFIG } from './config.js';
 import { clamp, lerp, ease, capName, rand01, dear } from './util.js';
 import {
   toDayKey, dayIndexOf, isBirthdayOn, daysUntilBirthday, weatherFor, seasonOf,
-  formatDateRu, formatBirthday, parseDateParam, parseHourParam, daysInMonth, clampBirthday,
+  formatDateRu, formatDateShortRu, formatBirthday, parseDateParam, parseHourParam, daysInMonth, clampBirthday,
   MONTHS_NOM, MONTHS_GEN, SEASON_RU, WEATHER_ICO, WEATHER_RU,
 } from './dates.js';
 import {
@@ -448,6 +448,18 @@ function resetView(instant = false) {
   }
 }
 const _camT = new THREE.Vector3();
+let camResetShown = false;
+function camIsDefault() {
+  return Math.abs(wrapYaw(VIEW_DEFAULT.yaw - CAM.yaw)) < .025 && Math.abs(CAM.pitch - VIEW_DEFAULT.pitch) < .025
+    && Math.abs((CAM.userZoom || 1) - 1) < .04 && Math.abs((CAM.zoomTarget || 1) - 1) < .04 && !CAM.resetting;
+}
+function syncCamResetVis() {
+  // contextual control: the reset-view button only appears while the diorama is turned or zoomed
+  const el = document.querySelector('#cam-reset')?.closest('.hud-cam'); if (!el) return;
+  const show = G.phase === 'free' && !camIsDefault();
+  if (show === camResetShown) return;
+  camResetShown = show; el.classList.toggle('hidden', !show);
+}
 function snapCamera() {
   // place the camera exactly at the current orbit state (used by reset(instant) and QA helpers)
   CAM.zoom = CAM.userZoom;
@@ -581,7 +593,8 @@ function buildCtx() {
     firstMeeting: G.firstMeeting, isBirthday: G.isBirthday, daysTo: G.daysTo,
   });
 }
-function saveNow() { if (G.state) saveState(G.state, STORAGE, Date.now()); }
+let resettingNow = false; // blocks any save after "Сбросить прогресс" until the page reloads
+function saveNow() { if (G.state && !resettingNow) saveState(G.state, STORAGE, Date.now()); }
 
 // =================== HUD ===================
 function syncHUD() {
@@ -606,7 +619,7 @@ function syncHUD() {
   const seasonIco = { winter: '❄️', spring: '🌸', summer: '☀️', autumn: '🍂' }[G.season] || '🌿';
   $('#hud-season').textContent = `${seasonIco} ${capName(SEASON_RU[G.season] || '')}`;
   $('#hud-coins b').textContent = s.coins;
-  $('#tb-date').textContent = formatDateRu(G.date);
+  $('#tb-date').textContent = formatDateShortRu(G.date);
   $('#tb-date').title = `${formatDateRu(G.date)} · игровой день ${s.clock.day}`;
   if ($('#tb-clock')) $('#tb-clock').textContent = `🕗 ${clockHHMM(s.clock)}`;
   $('#tb-weather').textContent = WEATHER_ICO[G.weather] || '☀️';
@@ -634,6 +647,8 @@ function syncHUD() {
   if (gatherNote) gatherNote.textContent = s.gatherDay === G.todayKey ? 'на сегодня собрано ✓' : 'дары полянки';
   const fishNote = $('#menu-fish-note');
   if (fishNote) fishNote.textContent = `${s.counters.fish || 0} рыбок поймано`;
+  const achNote = $('#menu-ach-note');
+  if (achNote) achNote.textContent = `${ACHIEVEMENTS.filter(a => s.ach[a.id]).length} из ${ACHIEVEMENTS.length} 🏅`;
   const sleepNote = $('#menu-sleep-note');
   if (sleepNote) sleepNote.textContent = G.night ? 'утро уже скоро 💤' : `до утра · день ${s.clock.day + 1}`;
   $('#menu-quest').innerHTML = questBannerHTML();
@@ -652,9 +667,15 @@ function updateActionHints() {
   document.querySelector('[data-action="brush"]').classList.toggle('pulse', s.stats.clean < 30 && !G.night);
 }
 function updateSoundIcon() {
-  const btn = $('#sound-btn');
-  const m = audio.muted || G.state?.settings?.muted;
-  btn.textContent = m ? '🔇' : '🔊'; btn.classList.toggle('muted', !!m);
+  // sound lives in Settings now (a system option, not a HUD action)
+  const m = !!(audio.ctx ? audio.muted : G.state?.settings?.muted);
+  $$('#set-sound [data-snd]').forEach(b => b.classList.toggle('on', (b.dataset.snd === 'off') === m));
+}
+function setSoundMuted(next) {
+  if (!audio.ctx) { audio.init(); audio.resume(); audio.startMusic(); }
+  audio.setMuted(next);
+  if (G.state) { G.state.settings.muted = next; saveNow(); }
+  updateSoundIcon();
 }
 function syncWeather() {
   weatherFX.setWeather(G.weather);
@@ -737,6 +758,12 @@ function renderAch() {
     const on = !!s.ach[a.id];
     return `<div class="ach-item${on ? ' on' : ''}"><span class="ai">${a.ico}</span><div><b>${esc(a.t)}</b><small>${esc(a.d)}</small></div></div>`;
   }).join('');
+}
+function openAchieve() {
+  if (G.phase !== 'free') return;
+  closeModal('#menu');
+  renderAch(); openModal('#achieve');
+  achPending = 0; $('#ach-badge').classList.add('hidden');
 }
 function checkLevel() {
   const s = G.state, lv = levelFor(s.stats.love);
@@ -1651,6 +1678,7 @@ function openSettings() {
   setBdaySelects($('#set-day'), $('#set-month'), s.birthday);
   G.setQ = s.settings.quality || (LITE ? 'low' : 'high');
   $$('#set-quality [data-q]').forEach(b => b.classList.toggle('on', b.dataset.q === G.setQ));
+  updateSoundIcon();
   openModal('#settings-panel');
 }
 // "Уютная" vs "Лёгкая" graphics: pixel ratio + dynamic shadows (applied when settings are saved)
@@ -2354,21 +2382,9 @@ function initEvents() {
     const fn = ACTIONS[b.dataset.action]; if (fn) fn();
   }));
 
-  // top-right buttons
+  // top-right buttons (sleep + menu; sound lives in Settings, achievements in Menu)
   $('#menu-btn').addEventListener('click', openMenu);
-  $('#achieve-btn').addEventListener('click', () => {
-    if (G.phase !== 'free') return;
-    renderAch(); openModal('#achieve');
-    achPending = 0; $('#ach-badge').classList.add('hidden');
-  });
   $('#ach-close').addEventListener('click', () => { closeModal('#achieve'); achPending = 0; $('#ach-badge').classList.add('hidden'); });
-  $('#sound-btn').addEventListener('click', () => {
-    if (!audio.ctx) { audio.init(); audio.resume(); audio.startMusic(); if (G.state) audio.setMuted(!!G.state.settings.muted); }
-    const next = !audio.muted;
-    audio.setMuted(next);
-    if (G.state) { G.state.settings.muted = next; saveNow(); }
-    updateSoundIcon(); audio.pop();
-  });
   $('#sleep-btn').addEventListener('click', () => {
     if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy) return;
     doSleep(false);
@@ -2405,6 +2421,7 @@ function initEvents() {
     else if (m === 'house') openHouse();
     else if (m === 'decor') openDecor();
     else if (m === 'album') openAlbum();
+    else if (m === 'achieve') openAchieve();
     else if (m === 'sleep') { closeModal('#menu'); doSleep(false); }
   }));
   // fishing mini-game
@@ -2448,13 +2465,24 @@ function initEvents() {
   // settings
   $('#set-month').addEventListener('change', () => fillDaySelect($('#set-day'), $('#set-month').value, $('#set-day').value));
   $('#set-save').addEventListener('click', saveSettings);
+  $('#set-sound').addEventListener('click', e => {
+    const b = e.target.closest('[data-snd]'); if (!b) return;
+    setSoundMuted(b.dataset.snd === 'off');
+    audio.pop();
+  });
   $$('#set-quality [data-q]').forEach(b => b.addEventListener('click', () => {
     G.setQ = b.dataset.q;
     $$('#set-quality [data-q]').forEach(x => x.classList.toggle('on', x.dataset.q === G.setQ));
     audio.pop();
   }));
   $('#set-reset').addEventListener('click', () => {
-    if (confirm('Точно сбросить весь прогресс? Хэмми немного расстроится…')) { clearState(STORAGE); try { sessionStorage.removeItem('__hammy'); } catch (e) {} location.reload(); }
+    if (!confirm('Точно сбросить весь прогресс? Хэмми немного расстроится…')) return;
+    // stop every autosave path (tick, visibilitychange, pagehide, beforeunload) from writing the old state back
+    resettingNow = true;
+    G.state = null;
+    clearState(STORAGE);
+    try { sessionStorage.removeItem('__hammy'); } catch (e) {}
+    location.reload();
   });
 
   // keep progress when the page is hidden / closed
@@ -2501,6 +2529,7 @@ function tickBody(dt, time) {
   particles.material.uniforms.uTime.value = time;
   prof('fx', () => { confetti.update(dt); emojis.update(dt); });
   prof('camera', () => updateCamera(dt));
+  syncCamResetVis();
   if (G.phase !== 'boot') {
     updateDayNight(dt);
     updateGameClock(dt);
@@ -2592,7 +2621,7 @@ if (DEBUG) {
     openVNScene, runStorySlot, runPendingSlotsOnStart, realBdayFlow,
     async showScene(scene) { G.storyBusy = true; try { return await openVNScene(scene); } finally { G.storyBusy = false; } },
     async runSlot(slot, opts) { return runStorySlot(slot, opts); },
-    openMenu, openGarden, openShop, openBag, openJournal, openSettings, saveSettings,
+    openMenu, openAchieve, openGarden, openShop, openBag, openJournal, openSettings, saveSettings, setSoundMuted, syncCamResetVis,
     openKitchen, doCook, openGather, doGather, openFish, startFishRound, fishStrike, stopFishing,
     openHouse, setHouse, buyHouse, openDecor, buyDecor, openAlbum, renderAlbum,
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,

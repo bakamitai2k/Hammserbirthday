@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import {
   toDayKey, fromDayKey, dayIndexOf, isBirthdayOn, daysUntilBirthday, weatherFor, seasonOf,
-  timeOfDay, clampBirthday, daysInMonth, formatDateRu, parseDateParam, parseHourParam,
+  timeOfDay, clampBirthday, daysInMonth, formatDateRu, formatDateShortRu, parseDateParam, parseHourParam,
 } from '../dates.js';
 import {
   plantCrop, growthInfo, waterPlot, waterAll, applyRain, harvestPlot, countReady, emptyPlots, STAGE_LABEL,
@@ -64,6 +64,8 @@ describe('dates', () => {
     expect(timeOfDay(19)).toBe('evening');
     expect(timeOfDay(23)).toBe('night');
     expect(formatDateRu(new Date(2026, 11, 17))).toContain('17 декабря');
+    expect(formatDateShortRu(new Date(2026, 11, 17))).toBe('17 дек');
+    expect(formatDateShortRu(new Date(2026, 0, 1))).toBe('1 янв');
   });
   test('url params', () => {
     expect(toDayKey(parseDateParam('?date=2026-12-16'))).toBe('2026-12-16');

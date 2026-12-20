@@ -403,9 +403,11 @@ describe('save v4: clock, story, house, decor, album + legacy migration', () => 
     // saving writes under the v4 key
     saveState(l, st);
     expect(st.getItem(SAVE_KEY)).toBeTruthy();
-    // clearState removes v4
+    // clearState removes v4 AND legacy v3 saves (full reset, nothing resurrects after reload)
     clearState(st);
     expect(st.getItem(SAVE_KEY)).toBeNull();
+    expect(st.getItem(LEGACY_KEYS[0])).toBeNull();
+    expect(loadState(st, new Date(2026, 11, 17, 12))).toBeNull();
   });
 
   test('story quest feed with item vs any food', () => {

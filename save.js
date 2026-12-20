@@ -106,7 +106,11 @@ export function saveState(state, storage, nowMs = Date.now()) {
 }
 
 export function clearState(storage) {
-  try { if (storage) storage.removeItem(SAVE_KEY); } catch (e) {}
+  try {
+    if (!storage) return;
+    storage.removeItem(SAVE_KEY);
+    for (const k of LEGACY_KEYS) storage.removeItem(k);
+  } catch (e) {}
 }
 
 // ---------- inventory / coins ----------
