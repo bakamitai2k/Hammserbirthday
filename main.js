@@ -1,6 +1,7 @@
 // ============ Hammy's Birthday World — orchestration ============
 import * as THREE from 'three';
 import { buildHamster } from './hamster.js';
+import { renderPortraits } from './portraits.js';
 import { buildWorld, updateWorld, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow } from './world.js';
 import { sampleAtmosphere } from './atmosphere.js';
 import {
@@ -25,7 +26,7 @@ import {
 } from './clock.js';
 import {
   HOME as LAYOUT_HOME, BED_SPOT as LAYOUT_BED, TABLE as LAYOUT_TABLE, CAKE_Y, GARDEN as LAYOUT_GARDEN,
-  groundHeightAt, WANDER_SPOTS,
+  groundHeightAt, WANDER_SPOTS, FORAGE_SPOTS,
 } from './layout.js';
 import {
   CHAPTERS, FRIENDS, chapterForDay, isStoryDay, sceneFor, sceneKey, chapterQuest,
@@ -39,6 +40,7 @@ import {
 import {
   createState, loadState, saveState, clearState, applyOffline, processVisit, questProgress,
   addItem, removeItem, itemCount, addCoins, journalAdd, readyCount,
+  ensureForageDay, isForageTaken, takeForage, forageRemaining,
 } from './save.js';
 import {
   makeCtx, greetingLines, idleLine, clickLine, petLine, brushLine, feedLine, feedBirthdayLine,
@@ -250,6 +252,8 @@ const vn = createVN($('#vn'), {
   },
 });
 
+
+
 // ---------- layered pastel sky dome: gradient + horizon haze + sun/moon halo + drifting clouds + stars ----------
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
@@ -436,6 +440,17 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
+
+// chibi 3D portraits for the visual-novel window (rendered once at boot; emoji fallback in lite/norender)
+if (!NO_RENDER && !LITE) {
+  try {
+    const chars = { hammy: hammy.root, ...W.friends };
+    const _t = performance.now();
+    const _ports = renderPortraits({ renderer, chars, env: envDay });
+    vn.setPortraits(_ports);
+    if (DEBUG) { window.__portraits = _ports; window.__portraitMs = Math.round(performance.now() - _t); }
+  } catch (e) { console.warn('portraits skipped', e); }
+}
 
 // ---------- orbit camera: drag to rotate, wheel / pinch to zoom, gentle idle drift ----------
 function resetView(instant = false) {
@@ -644,7 +659,10 @@ function syncHUD() {
   const kitchenNote = $('#menu-kitchen-note');
   if (kitchenNote) kitchenNote.textContent = `${s.counters.cook || 0} приготовлено`;
   const gatherNote = $('#menu-gather-note');
-  if (gatherNote) gatherNote.textContent = s.gatherDay === G.todayKey ? 'на сегодня собрано ✓' : 'дары полянки';
+  if (gatherNote) {
+    const left = forageRemaining(s, G.todayKey, FORAGE_SPOTS);
+    gatherNote.textContent = left > 0 ? `на острове: ${left} 🌿` : 'на сегодня собрано ✓';
+  }
   const fishNote = $('#menu-fish-note');
   if (fishNote) fishNote.textContent = `${s.counters.fish || 0} рыбок поймано`;
   const achNote = $('#menu-ach-note');
@@ -720,6 +738,11 @@ function syncWorld() {
     const always = name === 'hryunik' && (s.clock?.day || 1) >= 1;
     f.visible = !!(G.showAllFriends || met || (always && G.phase === 'free'));
   }
+  // wild forageables: hidden once picked today, back every morning
+  if (W.forageNodes) for (const n of W.forageNodes) {
+    n.visible = !isForageTaken(s, G.todayKey, n.userData.forageId);
+    if (!n.visible) n.userData.hover = false;
+  }
   // purchased decor
   if (W.decorLanterns) W.decorLanterns.forEach((l, i) => { l.visible = i < (s.decor?.lanterns || 0); });
   if (W.decorFlowerbeds) W.decorFlowerbeds.forEach((fb, i) => { fb.visible = i < (s.decor?.flowerbeds || 0); });
@@ -784,6 +807,7 @@ function addStat(stat, n) { const s = G.state; s.stats[stat] = clamp(s.stats[sta
 // =================== MODALS ===================
 function openModal(id) {
   const el = $(id); if (!el) return;
+  hideForageTip();
   el.classList.remove('hidden');
   G.modal = id;
   audio.pop();
@@ -1415,7 +1439,7 @@ function renderKitchen() {
   const s = G.state; if (!s) return;
   const wrap = $('#kitchen-list'); if (!wrap) return;
   const note = $('#kitchen-note');
-  if (note) note.textContent = `Приготовлено угощений: ${s.counters.cook || 0}. Ингредиенты — с грядок и полянки.`;
+  if (note) note.textContent = `Приготовлено угощений: ${s.counters.cook || 0}. Клубничку, морковку и подсолнух выращиваем на грядках, а лесные ягодки, клевер и грибочки собираем на полянке!`;
   wrap.innerHTML = COOK_RECIPES.map(r => {
     const parts = Object.entries(r.need).map(([id, n]) => {
       const have = itemCount(s, id), it = ITEMS[id];
@@ -1451,42 +1475,68 @@ function doCook(recipeId) {
   if (!$('#kitchen-panel').classList.contains('hidden')) renderKitchen();
 }
 
-// =================== GATHERING ===================
+// =================== GATHERING (wild plants & mushrooms on the island) ===================
+function forageNodeFor(itemId) {
+  return FORAGE_SPOTS.filter(sp => sp.item === itemId);
+}
 function renderGather() {
   const s = G.state; if (!s) return;
-  const done = s.gatherDay === G.todayKey;
+  ensureForageDay(s, G.todayKey);
+  const taken = new Set(s.forageTaken);
+  const leftAll = FORAGE_SPOTS.reduce((n, sp) => n + (taken.has(sp.id) ? 0 : 1), 0);
   const note = $('#gather-note');
-  if (note) note.textContent = done ? 'На сегодня дары полянки уже собраны — приходи завтра! 🌿' : 'Выбери, что собрать. Каждое утро полянка дарит новые дары!';
+  if (note) note.textContent = leftAll > 0
+    ? 'Дары растут прямо на острове: найди ягодные кустики, клеверные лужайки и грибные семейки и нажми на них. Каждое утро они появляются снова!'
+    : 'На сегодня всё собрано — приходи завтра! 🌿 Каждое утро на острове вырастают новые дары.';
   const wrap = $('#gather-list'); if (!wrap) return;
   wrap.innerHTML = GATHER_SPOTS.map(sp => {
     const have = itemCount(s, sp.item), it = ITEMS[sp.item];
-    return `<div class="item-row">
+    const nodes = forageNodeFor(sp.item);
+    const left = nodes.reduce((n, node) => n + (taken.has(node.id) ? 0 : 1), 0);
+    return `<div class="item-row gather-row" data-gather-row="${sp.id}">
       <span class="item-ico">${sp.ico}</span>
-      <div class="item-info"><b>${esc(sp.name)}</b><small>${esc(it?.desc || '')} · даст ${sp.max} шт.</small></div>
-      <div class="item-btns"><span class="item-count">в сумке: ${have}</span>
-        <button class="btn-mini" data-gather="${sp.id}" ${done ? 'disabled' : ''}>${done ? 'Собрано ✓' : '🧺 Собрать'}</button></div></div>`;
+      <div class="item-info"><b>${esc(sp.name)}</b><small>${esc(sp.where)} · ${esc(it?.desc || '')}</small>
+        <div class="ing-row"><span class="ing"><span class="g-ico">${sp.ico}</span> ${esc(it?.name || '')}</span><span class="ing${left ? ' ok' : ''}">${left ? `на острове: ${left}/${nodes.length}` : 'собрано до завтра ✓'}</span><span class="ing">в сумке: ${have}</span></div></div>
+    </div>`;
   }).join('');
-  $$('#gather-list [data-gather]').forEach(b => b.addEventListener('click', () => doGather(b.dataset.gather)));
 }
 function openGather() { closeModal('#menu'); renderGather(); openModal('#gather-panel'); }
-function doGather(spotId) {
-  const s = G.state; if (!s || G.phase !== 'free') return;
-  if (s.gatherDay === G.todayKey) { toast('На сегодня уже собрано 🌿', 1800); return; }
-  const sp = GATHER_SPOTS.find(x => x.id === spotId); if (!sp) return;
-  const n = sp.max;
-  addItem(s, sp.item, n);
+
+function collectForage(nodeId) {
+  const s = G.state; if (!s || G.phase !== 'free' || G.busy || G.vnOpen) return false;
+  const node = W.forageNodes?.find(n => n.userData.forageId === nodeId);
+  if (!node) return false;
+  if (G.night) { toast('Тс-с… ночью полянка спит 🌙', 1800); return false; }
+  if (!node.visible || !takeForage(s, G.todayKey, nodeId)) {
+    toast('Здесь уже собрано — загляни завтра 🌿', 1700);
+    return false;
+  }
+  const it = ITEMS[node.userData.item];
+  addItem(s, it.id, 1);
   s.gatherDay = G.todayKey;
-  s.counters.gather++;
+  s.counters.gather = (s.counters.gather || 0) + 1;
   addStat('mood', 2); addLove(1);
   audio.rustle(); audio.pop();
-  const it = ITEMS[sp.item];
-  toast(`${sp.ico} Собрано: ${it.name} ×${n} — в сумочку!`, 2400);
-  say(`${sp.name}! Смотри, что нашёл(ла): ${it.name} ×${n}! ${sp.ico}`, 2800);
-  emojis.pop('star', new THREE.Vector3(0, 1.4, 2.8), 4);
-  checkAch(); syncHUD();
-  questTick('gather', null, n);
+  toast(`${it.ico} ${it.name} — в сумочку!`, 2300);
+  say(`${it.ico} ${it.name}! Пригодится на кухне — или схрумкаю просто так!`, 2600);
+  emojis.pop('star', node.position.clone().add(new THREE.Vector3(0, .7, 0)), 4);
+  hideForageTip();
+  syncWorld(); syncHUD(); checkAch();
+  questTick('gather', null, 1);
   saveNow();
   if (!$('#gather-panel').classList.contains('hidden')) renderGather();
+  return true;
+}
+// compatibility helper (used by tests): pick a node by id or by item kind
+function doGather(spotId) {
+  const s = G.state; if (!s || G.phase !== 'free') return;
+  let node = W.forageNodes?.find(n => n.userData.forageId === spotId && n.visible);
+  if (!node) {
+    const sp = GATHER_SPOTS.find(x => x.id === spotId || x.item === spotId);
+    if (sp) node = W.forageNodes?.find(n => n.userData.item === sp.item && n.visible);
+  }
+  if (!node) { toast('На сегодня эти дары уже собраны — приходи завтра 🌿', 1900); return; }
+  return collectForage(node.userData.forageId);
 }
 
 // =================== FISHING MINI-GAME ===================
@@ -2230,6 +2280,22 @@ function rayHits(obj, e) {
 // ---------- diorama input: tap to interact, drag to orbit, wheel / pinch to zoom ----------
 const ptrs = new Map();
 let dragState = null, pinchState = null;
+let forageHoverNode = null;
+function hideForageTip() {
+  if (forageHoverNode) { forageHoverNode.userData.hover = false; forageHoverNode = null; }
+  const tip = $('#forage-tip'); if (tip && !tip.classList.contains('hidden')) tip.classList.add('hidden');
+}
+function showForageTip(node, x, y) {
+  if (forageHoverNode && forageHoverNode !== node) forageHoverNode.userData.hover = false;
+  forageHoverNode = node; node.userData.hover = true;
+  const tip = $('#forage-tip'); if (!tip) return;
+  const it = ITEMS[node.userData.item];
+  tip.innerHTML = `${it?.ico || '🌿'} <b>${esc(it?.name || 'Дар полянки')}</b> · нажми, чтобы собрать`;
+  tip.classList.remove('hidden');
+  const half = (tip.offsetWidth || 190) / 2;
+  tip.style.left = Math.max(half + 8, Math.min(innerWidth - half - 8, x)) + 'px';
+  tip.style.top = Math.max(44, y) + 'px';
+}
 let camHintShown = false, camHintTimer = null;
 function hideCamHint() {
   const h = $('#cam-hint'); if (h && !h.classList.contains('hidden')) h.classList.add('hidden');
@@ -2247,8 +2313,10 @@ function showCamHint() {
 }
 function handleCanvasTap(e) {
   if (G.phase !== 'free' || anyOverlayOpen() || G.busy) return;
+  hideForageTip();
   if (rayHits(hammy.root, e)) { reactClick(); return; }
   if (W.friends) for (const f of Object.values(W.friends)) if (f.visible && rayHits(f, e)) { f.userData.react?.(); audio.pop(); return; }
+  if (W.forageNodes) for (const n of W.forageNodes) if (n.visible && rayHits(n, e)) { collectForage(n.userData.forageId); return; }
   if (W.mailbox && rayHits(W.mailbox, e)) { openLetter(); return; }
   if (W.garden && rayHits(W.garden, e)) { openGarden(); return; }
 }
@@ -2282,7 +2350,7 @@ canvas.addEventListener('pointermove', e => {
     const dx = e.clientX - dragState.lx, dy = e.clientY - dragState.ly;
     dragState.lx = e.clientX; dragState.ly = e.clientY;
     if (!dragState.moved && Math.hypot(e.clientX - dragState.sx, e.clientY - dragState.sy) > 6) {
-      dragState.moved = true; CAM.dragging = true; hideCamHint();
+      dragState.moved = true; CAM.dragging = true; hideCamHint(); hideForageTip();
       canvas.style.cursor = 'grabbing';
     }
     if (dragState.moved) {
@@ -2304,11 +2372,18 @@ canvas.addEventListener('pointermove', e => {
       const s = hamsterScreen(); hammy.lookAt((e.clientX - s.x) / 160, (s.y - e.clientY) / 160);
     }
     const friendsHit = W.friends && Object.values(W.friends).some(f => f.visible && rayHits(f, e));
-    const hit = rayHits(hammy.root, e) || (W.mailbox && rayHits(W.mailbox, e)) || (W.garden && rayHits(W.garden, e)) || friendsHit;
+    const forageNode = !G.night && W.forageNodes && W.forageNodes.find(n => n.visible && rayHits(n, e));
+    if (forageNode) showForageTip(forageNode, e.clientX, e.clientY);
+    else hideForageTip();
+    const hit = rayHits(hammy.root, e) || !!forageNode || (W.mailbox && rayHits(W.mailbox, e)) || (W.garden && rayHits(W.garden, e)) || friendsHit;
     const want = hit ? 'pointer' : 'grab';
     if (canvas.style.cursor !== want) canvas.style.cursor = want;
-  } else if (canvas.style.cursor && canvas.style.cursor !== 'grabbing') canvas.style.cursor = '';
+  } else {
+    hideForageTip();
+    if (canvas.style.cursor && canvas.style.cursor !== 'grabbing') canvas.style.cursor = '';
+  }
 });
+canvas.addEventListener('pointerleave', hideForageTip);
 function endPointer(e, cancelled) {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
@@ -2622,7 +2697,7 @@ if (DEBUG) {
     async showScene(scene) { G.storyBusy = true; try { return await openVNScene(scene); } finally { G.storyBusy = false; } },
     async runSlot(slot, opts) { return runStorySlot(slot, opts); },
     openMenu, openAchieve, openGarden, openShop, openBag, openJournal, openSettings, saveSettings, setSoundMuted, syncCamResetVis,
-    openKitchen, doCook, openGather, doGather, openFish, startFishRound, fishStrike, stopFishing,
+    openKitchen, doCook, openGather, doGather, collectForage, openFish, startFishRound, fishStrike, stopFishing,
     openHouse, setHouse, buyHouse, openDecor, buyDecor, openAlbum, renderAlbum,
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,
     feedItem, doPet, doPlay, doGift, doBrush, doPhoto, doHarvest, doWater, doWaterAll,

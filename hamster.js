@@ -1,163 +1,100 @@
-// ============ Procedural cozy hamster rig v3 (three.js) ============
-// Code-built for full animation control: breathing, blink, hop, wave, eat, dance, hug.
-// v3: feet rest at local y = 0 (root.position.y = ground height); every facial
+// ============ Procedural cozy chibi hamster rig v4 (three.js) ============
+// Japanese kawaii clay-figurine style: oversized round head, big glossy eyes
+// with catch-lights, soft blush, tiny "w" mouth, compact body and stubby limbs.
+// Feet rest at local y = 0 (root.position.y = ground height); every facial
 // feature, paw, foot and tail sits ON / proud of the surface (see hamsterMath.js).
 
 import * as THREE from 'three';
 import {
   HEAD, BODY, FEET, EYES, MUZZLE, NOSE, MOUTH, CHEEKS, BLUSH, EARS, PAWS, TAIL, RIG_SCALE,
 } from './hamsterMath.js';
+import {
+  clay, ell, chibiEye, chibiBlush, chibiNose, chibiMouth, chibiArm, chibiFoot, roundEar,
+} from './chibi.js';
 
 export { RIG_SCALE };
 
 const C = {
-  fur: 0xf6c98f, furDark: 0xeab173, cream: 0xfff4e2, pink: 0xffb3c6, pinkDeep: 0xff8fab,
-  earIn: 0xf7a8bb, nose: 0xe87f9d, eye: 0x4a3230, cheek: 0xffc9d4, white: 0xffffff,
+  fur: 0xee9f55, furDark: 0xe28a40, cream: 0xfff6e8, pink: 0xffb3c6, pinkDeep: 0xff8fab,
+  earIn: 0xffb3c2, nose: 0xe06e8c, eye: 0x2a1d1c, cheek: 0xff8fa6, white: 0xffffff,
 };
-
-function mat(color, { rough = .85, metal = 0, flatShading = false, transparent = false, opacity = 1 } = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, flatShading, transparent, opacity, envMapIntensity: rough < .55 ? 1.15 : .62 });
-}
-
-// squish a geometry to toy proportions
-function squish(g, sx, sy, sz) { g.scale(sx, sy, sz); return g; }
 
 export function buildHamster() {
   const root = new THREE.Group();          // world placement + hop/lean live here
   const bodyPivot = new THREE.Group();     // breathing / bounce squash
   root.add(bodyPivot);
 
-  // ---------- BODY: plump teardrop (bottom just kisses the ground) ----------
-  const bodyGeo = squish(new THREE.SphereGeometry(.62, 40, 34), 1, .98, 1.06);
-  const body = new THREE.Mesh(bodyGeo, mat(C.fur, { rough: .9 }));
-  body.position.y = BODY.y; body.castShadow = true;
-  bodyPivot.add(body);
+  // ---------- BODY: compact pear (bottom just kisses the ground) ----------
+  const body = ell(bodyPivot, 0, BODY.y, 0, BODY.rx, BODY.ry, BODY.rz, C.fur, { rough: .88 });
+  body.receiveShadow = true;
+  // cream belly patch (proud of the body front)
+  ell(bodyPivot, 0, BODY.y - .07, .31, .25, .26, .16, C.cream, { rough: .92, cast: false });
 
-  // cream belly (proud of the body front)
-  const belly = new THREE.Mesh(squish(new THREE.SphereGeometry(.44, 32, 28), 1, 1.05, .72), mat(C.cream, { rough: .95 }));
-  belly.position.set(0, BODY.y - .1, .36); bodyPivot.add(belly);
-
-  // ---------- neck + HEAD ----------
-  const neck = new THREE.Mesh(squish(new THREE.CylinderGeometry(.3, .46, .66, 24), 1, 1, 1), mat(C.fur, { rough: .9 }));
-  neck.position.set(0, 1.04, -.02); neck.castShadow = true; bodyPivot.add(neck);
+  // ---------- HEAD: big round chibi head ----------
   const head = new THREE.Group(); head.position.set(0, HEAD.y, 0); bodyPivot.add(head);
+  const headM = ell(head, 0, 0, 0, HEAD.rx, HEAD.ry, HEAD.rz, C.fur, { rough: .88 });
+  headM.receiveShadow = true;
 
-  const headGeo = squish(new THREE.SphereGeometry(.5, 40, 34), 1.04, .96, 1);
-  const headM = new THREE.Mesh(headGeo, mat(C.fur, { rough: .9 })); headM.castShadow = true; head.add(headM);
+  // chubby cream cheek puffs (also used for chewing squash in the 'eat' action)
+  const cheekL = ell(head, CHEEKS[0].x, CHEEKS[0].y, CHEEKS[0].z, .14, .11, .10, C.cream, { rough: .9 });
+  const cheekR = ell(head, CHEEKS[1].x, CHEEKS[1].y, CHEEKS[1].z, .14, .11, .10, C.cream, { rough: .9 });
 
-  // chubby cheeks
-  const cheekGeo = squish(new THREE.SphereGeometry(.2, 24, 20), 1.05, .95, 1);
-  const cheekMat = mat(0xf9d3a4, { rough: .92 });
-  const cheekL = new THREE.Mesh(cheekGeo, cheekMat); cheekL.position.set(CHEEKS[0].x, CHEEKS[0].y, CHEEKS[0].z); head.add(cheekL);
-  const cheekR = cheekL.clone(); cheekR.position.set(CHEEKS[1].x, CHEEKS[1].y, CHEEKS[1].z); head.add(cheekR);
+  // soft blush patches on the cheeks
+  const blushL = chibiBlush(head, BLUSH[0].x, BLUSH[0].y, BLUSH[0].z, { rx: .095, ry: .06, color: C.cheek, opacity: .62 });
+  const blushR = chibiBlush(head, BLUSH[1].x, BLUSH[1].y, BLUSH[1].z, { rx: .095, ry: .06, color: C.cheek, opacity: .62 });
 
-  // blush patches (slightly protruding past the head surface)
-  const blushGeo = squish(new THREE.SphereGeometry(.1, 16, 12), 1, .75, .4);
-  const blushMat = mat(C.pink, { rough: 1, transparent: true, opacity: .75 });
-  const blushL = new THREE.Mesh(blushGeo, blushMat); blushL.position.set(BLUSH[0].x, BLUSH[0].y, BLUSH[0].z); head.add(blushL);
-  const blushR = blushL.clone(); blushR.position.set(BLUSH[1].x, BLUSH[1].y, BLUSH[1].z); head.add(blushR);
+  // muzzle + tiny nose + "w" mouth
+  ell(head, MUZZLE.x, MUZZLE.y, MUZZLE.z, .20, .14, .12, C.cream, { rough: .9 });
+  chibiNose(head, NOSE.x, NOSE.y, NOSE.z, { color: C.nose, s: .044 });
+  const mouth = chibiMouth(head, MOUTH.x, MOUTH.y, MOUTH.z, { s: .05, color: 0x9c5560, style: 'w' });
 
-  // muzzle
-  const muzzle = new THREE.Mesh(squish(new THREE.SphereGeometry(.13, 20, 16), 1.2, .9, .85), mat(C.cream, { rough: .9 }));
-  muzzle.position.set(MUZZLE.x, MUZZLE.y, MUZZLE.z); head.add(muzzle);
-
-  // nose
-  const nose = new THREE.Mesh(squish(new THREE.SphereGeometry(.045, 16, 12), 1.3, 1, .9), mat(C.nose, { rough: .5 }));
-  nose.position.set(NOSE.x, NOSE.y, NOSE.z); head.add(nose);
-
-  // mouth: small torus arc
-  const mouth = new THREE.Mesh(new THREE.TorusGeometry(.055, .014, 10, 20, Math.PI), mat(0xb96a7f, { rough: .6 }));
-  mouth.rotation.x = Math.PI; mouth.rotation.z = Math.PI; mouth.position.set(MOUTH.x, MOUTH.y, MOUTH.z); head.add(mouth);
-
-  // ---------- EYES on the head surface ----------
-  function makeEye(px, py, pz) {
-    const g = new THREE.Group();
-    const white = new THREE.Mesh(squish(new THREE.SphereGeometry(.105, 24, 20), 1, 1.1, .7), mat(C.white, { rough: .3 }));
-    const pupil = new THREE.Mesh(squish(new THREE.SphereGeometry(.068, 20, 16), 1, 1.15, .6), mat(C.eye, { rough: .25 }));
-    pupil.position.set(0, 0, .055);
-    const hi = new THREE.Mesh(new THREE.SphereGeometry(.024, 12, 10), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    hi.position.set(-.022, .03, .09);
-    const hi2 = new THREE.Mesh(new THREE.SphereGeometry(.012, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    hi2.position.set(.03, -.02, .09);
-    g.add(white, pupil, hi, hi2);
-    g.position.set(px, py, pz);
-    return g;
+  // tiny whiskers (two per side)
+  const whiskerMat = clay(0xb07a55, { rough: .8 });
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 2; i++) {
+      const w = new THREE.Mesh(new THREE.CapsuleGeometry(.006, .13, 4, 6), whiskerMat);
+      w.position.set(s * (.47 + i * .012), -.09 + (i ? -.035 : .025), .43 - i * .035);
+      w.rotation.z = s * (Math.PI / 2 - (i ? -.22 : .16));
+      w.rotation.y = s * -.35;
+      head.add(w);
+    }
   }
-  const eyeL = makeEye(EYES[0].x, EYES[0].y, EYES[0].z), eyeR = makeEye(EYES[1].x, EYES[1].y, EYES[1].z);
-  head.add(eyeL, eyeR);
 
-  // ---------- EARS on top of the head ----------
-  function makeEar(px) {
-    const g = new THREE.Group();
-    const outer = new THREE.Mesh(squish(new THREE.SphereGeometry(.14, 20, 16), 1, .95, .55), mat(C.furDark, { rough: .9 }));
-    const inner = new THREE.Mesh(squish(new THREE.SphereGeometry(.085, 16, 12), 1, .95, .5), mat(C.earIn, { rough: .95 }));
-    inner.position.z = .05; g.add(outer, inner);
-    g.position.set(px, EARS[0].y, EARS[0].z); g.rotation.z = px > 0 ? -.35 : .35; g.rotation.y = px > 0 ? -.25 : .25;
-    return g;
-  }
-  const earL = makeEar(EARS[0].x), earR = makeEar(EARS[1].x); head.add(earL, earR);
+  // ---------- BIG GLOSSY CHIBI EYES ----------
+  const eyeL = chibiEye(head, EYES[0].x, EYES[0].y, EYES[0].z, { r: .12, color: C.eye });
+  const eyeR = chibiEye(head, EYES[1].x, EYES[1].y, EYES[1].z, { r: .12, color: C.eye });
 
-  // ---------- PAWS (hands sit proud of the body front) ----------
-  const pawMat = mat(C.furDark, { rough: .9 });
-  function makePaw(px, py, pz) {
-    const g = new THREE.Group();
-    const arm = new THREE.Mesh(squish(new THREE.CapsuleGeometry(.06, .14, 8, 12), 1, 1, 1), pawMat);
-    arm.castShadow = true;
-    const hand = new THREE.Mesh(squish(new THREE.SphereGeometry(.075, 16, 12), 1, .9, 1.1), mat(C.cream, { rough: .9 }));
-    hand.position.set(0, -.13, .04); g.add(arm, hand);
-    g.position.set(px, py, pz); return g;
-  }
-  const pawL = makePaw(PAWS[0].x, PAWS[0].y, PAWS[0].z), pawR = makePaw(PAWS[1].x, PAWS[1].y, PAWS[1].z);
-  bodyPivot.add(pawL, pawR);
+  // ---------- ROUND EARS on top of the head ----------
+  const earL = roundEar(head, EARS[0].x, EARS[0].y, EARS[0].z, { color: C.furDark, inner: C.earIn, r: .15, depth: .075 });
+  const earR = roundEar(head, EARS[1].x, EARS[1].y, EARS[1].z, { color: C.furDark, inner: C.earIn, r: .15, depth: .075 });
 
-  // ---------- FEET: bottom exactly at local y = 0 ----------
-  function makeFoot(x) {
-    const f = new THREE.Mesh(squish(new THREE.SphereGeometry(.13, 18, 14), 1.1, .55, 1.4), mat(C.furDark, { rough: .9 }));
-    f.position.set(x, FEET[0].y, FEET[0].z); f.castShadow = true; return f;
-  }
-  const footL = makeFoot(FEET[0].x), footR = makeFoot(FEET[1].x); bodyPivot.add(footL, footR);
+  // ---------- TINY ARMS ----------
+  const pawL = chibiArm(bodyPivot, PAWS[0].x, PAWS[0].y, PAWS[0].z, { color: C.furDark, hand: C.cream, armR: .05, armLen: .1, handR: .065 });
+  const pawR = chibiArm(bodyPivot, PAWS[1].x, PAWS[1].y, PAWS[1].z, { color: C.furDark, hand: C.cream, armR: .05, armLen: .1, handR: .065 });
+
+  // ---------- TINY FEET: bottom exactly at local y = 0 ----------
+  const footL = chibiFoot(bodyPivot, FEET[0].x, FEET[0].y, FEET[0].z, { color: C.furDark, rx: .13, ry: .075, rz: .16 });
+  const footR = chibiFoot(bodyPivot, FEET[1].x, FEET[1].y, FEET[1].z, { color: C.furDark, rx: .13, ry: .075, rz: .16 });
 
   // ---------- TAIL pom-pom (sticking out behind) ----------
-  const tail = new THREE.Mesh(squish(new THREE.SphereGeometry(.115, 16, 12), 1, 1, 1), mat(C.cream, { rough: .95 }));
-  tail.position.set(TAIL.x, TAIL.y, TAIL.z); tail.castShadow = true; bodyPivot.add(tail);
+  const tail = ell(bodyPivot, TAIL.x, TAIL.y, TAIL.z, .095, .095, .095, C.cream, { rough: .95 });
 
   // ---------- ACCESSORIES (toggled by season / birthday) ----------
   const scarf = new THREE.Group(); scarf.visible = false; bodyPivot.add(scarf);
-  const scarfMat = mat(0xf27f90, { rough: .92 });
-  const scarfWrap = new THREE.Mesh(new THREE.TorusGeometry(.4, .095, 12, 28), scarfMat);
-  scarfWrap.rotation.x = Math.PI / 2; scarfWrap.scale.set(1, 1, .85); scarfWrap.position.set(0, 1.17, 0); scarfWrap.castShadow = true; scarf.add(scarfWrap);
-  const scarfEnd = new THREE.Group(); scarfEnd.position.set(.24, 1.12, .38); scarfEnd.rotation.set(.18, 0, .14); scarf.add(scarfEnd);
-  const flap = new THREE.Mesh(new THREE.BoxGeometry(.17, .36, .055), scarfMat); flap.position.y = -.18; flap.castShadow = true; scarfEnd.add(flap);
-  const flapTip = new THREE.Mesh(new THREE.BoxGeometry(.18, .065, .06), mat(0xfff1e0, { rough: .95 })); flapTip.position.y = -.36; scarfEnd.add(flapTip);
-  const flapStripe = new THREE.Mesh(new THREE.BoxGeometry(.175, .035, .06), mat(0xfff1e0, { rough: .95 })); flapStripe.position.y = -.16; scarfEnd.add(flapStripe);
+  const scarfMat = clay(0xf27f90, { rough: .9 });
+  const scarfWrap = new THREE.Mesh(new THREE.TorusGeometry(.42, .075, 12, 28), scarfMat);
+  scarfWrap.rotation.x = Math.PI / 2; scarfWrap.scale.set(1, 1, .95); scarfWrap.position.set(0, .70, .02); scarfWrap.castShadow = true; scarf.add(scarfWrap);
+  const scarfEnd = new THREE.Group(); scarfEnd.position.set(.22, .67, .38); scarfEnd.rotation.set(.14, 0, .14); scarf.add(scarfEnd);
+  const flap = new THREE.Mesh(new THREE.BoxGeometry(.15, .3, .05), scarfMat); flap.position.y = -.15; flap.castShadow = true; scarfEnd.add(flap);
+  const flapTip = new THREE.Mesh(new THREE.BoxGeometry(.16, .06, .055), clay(0xfff1e0, { rough: .95 })); flapTip.position.y = -.30; scarfEnd.add(flapTip);
+  const flapStripe = new THREE.Mesh(new THREE.BoxGeometry(.155, .032, .055), clay(0xfff1e0, { rough: .95 })); flapStripe.position.y = -.13; scarfEnd.add(flapStripe);
   // pastel striped party hat
-  const hat = new THREE.Group(); hat.visible = false; hat.position.set(0, .46, -.02); hat.rotation.set(-.06, 0, .16); head.add(hat);
-  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(.25, .48, 24), mat(0x8fd9d2, { rough: .7 })); hatCone.position.y = .24; hatCone.castShadow = true; hat.add(hatCone);
-  const hatBrim = new THREE.Mesh(new THREE.TorusGeometry(.25, .04, 10, 26), mat(0xfff1e0, { rough: .8 })); hatBrim.rotation.x = Math.PI / 2; hatBrim.position.y = .01; hat.add(hatBrim);
-  const hatStr1 = new THREE.Mesh(new THREE.TorusGeometry(.165, .03, 10, 24), mat(0xfff1e0, { rough: .8 })); hatStr1.rotation.x = Math.PI / 2; hatStr1.position.y = .14; hat.add(hatStr1);
-  const hatStr2 = new THREE.Mesh(new THREE.TorusGeometry(.095, .026, 10, 22), mat(0xffc3d4, { rough: .8 })); hatStr2.rotation.x = Math.PI / 2; hatStr2.position.y = .31; hat.add(hatStr2);
-  const hatPom = new THREE.Mesh(new THREE.SphereGeometry(.075, 14, 12), mat(0xffd166, { rough: .8 })); hatPom.position.y = .52; hatPom.castShadow = true; hat.add(hatPom);
-
-  // ---------- FLUFF: soft tufts on the fur ----------
-  const tuftTex = (() => {
-    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
-    const g = x.createRadialGradient(32, 36, 2, 32, 32, 28);
-    g.addColorStop(0, 'rgba(238,190,138,.5)'); g.addColorStop(.7, 'rgba(238,190,138,.18)'); g.addColorStop(1, 'rgba(238,190,138,0)');
-    x.fillStyle = g; x.beginPath();
-    for (let i = 0; i < 9; i++) { const a = -Math.PI / 2 + i / 9 * Math.PI * 2; const r = i % 2 ? 16 : 27; x.lineTo(32 + Math.cos(a) * r, 36 + Math.sin(a) * r * .9); }
-    x.closePath(); x.fill();
-    return new THREE.CanvasTexture(c);
-  })();
-  const tuftMat = new THREE.SpriteMaterial({ map: tuftTex, transparent: true, depthWrite: false, opacity: .5 });
-  const fluff = new THREE.Group(); bodyPivot.add(fluff);
-  for (let i = 0; i < 18; i++) {
-    const s = new THREE.Sprite(tuftMat.clone());
-    const a = Math.random() * Math.PI * 2, r = .5 + Math.random() * .1, y = .42 + Math.random() * .8;
-    s.position.set(Math.cos(a) * r, y, Math.sin(a) * r * .9);
-    const sc = .16 + Math.random() * .1; s.scale.set(sc, sc, 1);
-    s.userData = { a, r: r + .02, y, ph: Math.random() * 6.28 };
-    fluff.add(s);
-  }
+  const hat = new THREE.Group(); hat.visible = false; hat.position.set(0, .54, -.02); hat.rotation.set(-.06, 0, .14); head.add(hat);
+  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(.21, .42, 24), clay(0x8fd9d2, { rough: .7 })); hatCone.position.y = .21; hatCone.castShadow = true; hat.add(hatCone);
+  const hatBrim = new THREE.Mesh(new THREE.TorusGeometry(.21, .036, 10, 26), clay(0xfff1e0, { rough: .8 })); hatBrim.rotation.x = Math.PI / 2; hatBrim.position.y = .01; hat.add(hatBrim);
+  const hatStr1 = new THREE.Mesh(new THREE.TorusGeometry(.14, .026, 10, 24), clay(0xfff1e0, { rough: .8 })); hatStr1.rotation.x = Math.PI / 2; hatStr1.position.y = .125; hat.add(hatStr1);
+  const hatStr2 = new THREE.Mesh(new THREE.TorusGeometry(.08, .023, 10, 22), clay(0xffc3d4, { rough: .8 })); hatStr2.rotation.x = Math.PI / 2; hatStr2.position.y = .275; hat.add(hatStr2);
+  const hatPom = new THREE.Mesh(new THREE.SphereGeometry(.065, 14, 12), clay(0xffd166, { rough: .8 })); hatPom.position.y = .46; hatPom.castShadow = true; hat.add(hatPom);
 
   // ---------- animation state machine ----------
   const S = {
@@ -250,7 +187,8 @@ export function buildHamster() {
         const chew = Math.abs(Math.sin(S.t * 10));
         pawLy = .5; pawRy = .5; pawLz = -2.1 - chew * .25; pawRz = -2.1 - chew * .25;
         headTiltX = .34; squashY = 1 + chew * .03;
-        cheekL.scale.setScalar(1 + chew * .28); cheekR.scale.setScalar(1 + chew * .28);
+        cheekL.scale.set(.14 * (1 + chew * .28), .11 * (1 + chew * .28), .10 * (1 + chew * .28));
+        cheekR.scale.set(.14 * (1 + chew * .28), .11 * (1 + chew * .28), .10 * (1 + chew * .28));
         break;
       }
       case 'wash': {
@@ -284,7 +222,10 @@ export function buildHamster() {
         break;
       }
     }
-    if (S.action !== 'eat') { cheekL.scale.setScalar(1); cheekR.scale.setScalar(1); }
+    if (S.action !== 'eat') {
+      cheekL.scale.set(.14, .11, .10);
+      cheekR.scale.set(.14, .11, .10);
+    }
 
     if (S.action === 'idle' && !S.sad) {
       const tw = Math.pow(Math.max(0, Math.sin(time * 1.13 + .4)), 14);
@@ -293,6 +234,7 @@ export function buildHamster() {
     tail.rotation.x = -.25 + Math.sin(time * 4.6) * .14;
     tail.position.y = TAIL.y + Math.sin(time * 4.6) * .012;
     tail.rotation.z = Math.sin(time * 2.3) * .1;
+    mouth.scale.y = 1 + (S.action === 'eat' ? Math.abs(Math.sin(S.t * 10)) * .35 : 0);
 
     if (S.dur && S.t >= S.dur) { const n = S.next; setAction(n, 0); }
 
@@ -312,15 +254,11 @@ export function buildHamster() {
     if (!['wave', 'blush', 'eat', 'wash', 'dance', 'hug', 'groom', 'love', 'cheer'].includes(S.action)) {
       pawL.position.y = PAWS[0].y + Math.sin(time * 2.1) * .01;
     }
-    fluff.children.forEach(s => {
-      const u = s.userData; const k = 1 + Math.sin(time * 3 + u.ph) * .06;
-      s.position.set(Math.cos(u.a) * u.r * k, u.y, Math.sin(u.a) * u.r * .9 * k);
-    });
     for (let i = 0; i < zzz.length; i++) {
       const sp = zzz[i];
       if (S.action === 'sleepy') {
         const ph = (time * .5 + i * .34) % 1;
-        sp.position.set(.42 + ph * .3, 1.75 + ph * .9, -.1);
+        sp.position.set(.38 + ph * .28, 1.8 + ph * .85, -.05);
         sp.scale.setScalar(.16 + ph * .3);
         sp.material.opacity = Math.sin(ph * Math.PI) * .85;
       } else if (sp.material.opacity > 0) { sp.material.opacity = 0; sp.scale.setScalar(.01); }

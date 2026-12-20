@@ -82,10 +82,12 @@ export const COOK_RECIPES = [
   { id: 'pie', out: 'pie', need: { sunflower: 1, cookie: 1, mushroom: 1 }, ico: '🥧', name: 'Медовый пирог', note: '1 подсолнух + 1 печенье + 1 грибочек' },
 ];
 
+// each item grows as several nodes on the island; clicking a node picks 1 item,
+// so `nodes` is how many can be gathered per game day (min..max kept for recipes/tests)
 export const GATHER_SPOTS = [
-  { id: 'berry', item: 'berry', ico: '🫐', name: 'Ягодная полянка', min: 1, max: 2 },
-  { id: 'mushroom', item: 'mushroom', ico: '🍄', name: 'Грибная опушка', min: 1, max: 2 },
-  { id: 'clover', item: 'clover', ico: '🍀', name: 'Клеверный лужок', min: 1, max: 2 },
+  { id: 'berry', item: 'berry', ico: '🫐', name: 'Ягодный кустик', nodes: 3, min: 1, max: 1, where: 'на солнечных полянках' },
+  { id: 'mushroom', item: 'mushroom', ico: '🍄', name: 'Грибная семейка', nodes: 4, min: 1, max: 1, where: 'в тени у домика и деревьев' },
+  { id: 'clover', item: 'clover', ico: '🍀', name: 'Клеверная лужайка', nodes: 3, min: 1, max: 1, where: 'у тропинок и качелей' },
 ];
 
 export const DECOR_SHOP = [
@@ -159,7 +161,7 @@ export const ACHIEVEMENTS = [
   { id: 'story', ico: '📖', t: 'Целая история', d: 'Пройти все 10 дней истории', test: s => !!s.flags.storyDone },
   { id: 'cook', ico: '🍳', t: 'Юный повар', d: 'Приготовить первое угощение', test: s => (s.counters.cook || 0) >= 1 },
   { id: 'fish', ico: '🎣', t: 'Терпеливый рыбак', d: 'Поймать рыбку на пруду', test: s => (s.counters.fish || 0) >= 1 },
-  { id: 'gather', ico: '🧺', t: 'Лесной собиратель', d: 'Собрать дары полянки', test: s => (s.counters.gather || 0) >= 1 },
+  { id: 'gather', ico: '🧺', t: 'Лесной собиратель', d: 'Собрать дары полянки на острове (ягодки, клевер, грибочки)', test: s => (s.counters.gather || 0) >= 1 },
   { id: 'decor', ico: '🏮', t: 'Уютный декоратор', d: 'Украсить полянку', test: s => (s.counters.decor || 0) >= 1 },
 ];
 

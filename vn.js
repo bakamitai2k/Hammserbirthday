@@ -28,12 +28,17 @@ export function createVN(root, opts = {}) {
   };
 
   let cur = null; // { scene, lines, i, chars, timer, resolve, phase: 'typing'|'wait'|'choice' }
+  let portraits = opts.portraits || {};
 
   function setSpeaker(who) {
     const f = FRIENDS[who] || FRIENDS.narrator;
     el.name.textContent = f.name || '';
     el.sub.textContent = f.sub || '';
-    el.emoji.textContent = f.ico || '✨';
+    const url = portraits[who];
+    el.emoji.classList.toggle('img', !!url);
+    if (url) {
+      if (el.emoji.dataset.who !== who) { el.emoji.innerHTML = `<img class="vn-portrait-img" alt="" src="${url}">`; el.emoji.dataset.who = who; }
+    } else { el.emoji.textContent = f.ico || '✨'; el.emoji.dataset.who = ''; }
     el.portrait.style.setProperty('--vn-color', f.color || '#fff4e2');
     el.portrait.classList.toggle('narrator', who === 'narrator');
     el.portrait.classList.toggle('player', who === 'player');
@@ -160,6 +165,7 @@ export function createVN(root, opts = {}) {
 
   return {
     play,
+    setPortraits(map) { portraits = map || {}; },
     isOpen: () => !!cur,
     advance,
     skip: () => el.skip.click(),

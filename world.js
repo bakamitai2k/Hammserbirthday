@@ -5,8 +5,11 @@ import * as THREE from 'three';
 import {
   ISLAND_R, GROUND_Y, RUG_Y, RUG, HOUSE, TABLE, CAKE_Y, WHEEL, BED, MAILBOX, GIFTS, GARDEN, POND,
   TREES, LANTERNS, DECOR_LANTERNS, DECOR_FLOWERBEDS, FRIEND_SPOTS, PATH_CURVES, WALK_R,
-  hitsSolid, pathStones, generateDecor,
+  FORAGE_SPOTS, hitsSolid, pathStones, generateDecor,
 } from './layout.js';
+import {
+  clay, ell, chibiEye, chibiBlush, chibiNose, chibiMouth, chibiArm, chibiFoot, roundEar, tallEar,
+} from './chibi.js';
 
 export const PAL={cream:0xfff6e8,milk:0xfffdf7,pink:0xffb6c9,pinkDeep:0xff8fab,peach:0xffd9c0,lav:0xcdb4f6,mint:0xbde5d3,yellow:0xffe9a8,wood:0xd9a066,woodDark:0xb97f4a,leaf:0x8fd08a,leafDark:0x6cb86f};
 
@@ -599,138 +602,228 @@ function buildRock(scale = 1) {
   return g;
 }
 
-// ---------- meadow friends (pastel, Pooh-inspired original characters) ----------
+// ---------- wild forageables: berry bushes, four-leaf clover patches, mushroom clusters ----------
+function buildForageNode(item) {
+  const g = new THREE.Group();
+  if (item === 'berry') {
+    // low leafy bush dotted with plump blue forest berries
+    const leafCols = [0x4fae57, 0x63c465, 0x3f9a4f, 0x7ad37a];
+    const blobs = [[0, .26, 0, .30], [.24, .22, .06, .23], [-.24, .21, -.03, .22], [.06, .40, .05, .23], [-.10, .25, .22, .18], [.13, .24, -.21, .19]];
+    blobs.forEach(([x, y, z, r], i) => {
+      const b = shadow(new THREE.Mesh(new THREE.SphereGeometry(r, 14, 11), M(leafCols[i % leafCols.length], { rough: .95 })));
+      b.scale.y = .82; b.position.set(x, y, z); g.add(b);
+    });
+    const berryCols = [0x6f7fe8, 0x5c6fd8, 0x8b7ef0, 0x4f62c9];
+    const berries = [[.10, .36, .28], [-.20, .35, .22], [.31, .30, .10], [-.31, .30, .06], [.04, .50, .10], [-.10, .30, -.26], [.20, .28, -.22], [0, .46, -.16], [-.28, .36, -.12]];
+    berries.forEach(([x, y, z], i) => {
+      const b = shadow(new THREE.Mesh(new THREE.SphereGeometry(.065, 12, 10), M(berryCols[i % berryCols.length], { rough: .35, env: 1.0 })));
+      b.position.set(x, y, z); g.add(b);
+      const hi = new THREE.Mesh(new THREE.SphereGeometry(.018, 6, 5), new THREE.MeshBasicMaterial({ color: 0xdfe6ff }));
+      hi.position.set(x - .022, y + .032, z + .05); g.add(hi);
+    });
+    for (let i = 0; i < 3; i++) {
+      const lf = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), M(0x7ad37a, { rough: .9 }));
+      lf.scale.set(1.1, .32, .7); lf.position.set((i - 1) * .10, .56, .02); lf.rotation.z = (i - 1) * .5; g.add(lf);
+    }
+  } else if (item === 'clover') {
+    // patch of iconic four-leaf clovers with tiny pale blossoms
+    const leafMat = M(0x46b866, { rough: .8, emissive: 0x0f5a2a, emissiveIntensity: .18 });
+    const leafMat2 = M(0x62cc7a, { rough: .8, emissive: 0x0f5a2a, emissiveIntensity: .15 });
+    const patch = [[0, 0, .95, 1.0], [.30, .10, .72, 2.1], [-.27, .12, .68, 4.0], [.08, -.28, .62, 3.2], [-.22, -.22, .55, 1.4]];
+    patch.forEach(([px, pz, s, rot], k) => {
+      const c = new THREE.Group();
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(.012, .016, .16 * s, 6), M(0x3f9a4f, { rough: .9 }));
+      stem.position.y = .08 * s; c.add(stem);
+      for (let i = 0; i < 4; i++) {
+        const a = i / 4 * Math.PI * 2 + Math.PI / 4;
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(.072 * s, 10, 7), k % 2 ? leafMat2 : leafMat);
+        leaf.scale.set(1.15, .26, .85);
+        leaf.position.set(Math.cos(a) * .075 * s, .17 * s, Math.sin(a) * .075 * s);
+        leaf.rotation.y = -a; leaf.rotation.z = -.18;
+        c.add(leaf);
+      }
+      const bud = new THREE.Mesh(new THREE.SphereGeometry(.025 * s, 8, 6), M(0xfff3f8, { rough: .7, emissive: 0xffd9e8, emissiveIntensity: .15 }));
+      bud.position.y = .20 * s; c.add(bud);
+      c.position.set(px, .01, pz); c.rotation.y = rot; g.add(c);
+    });
+  } else {
+    // warm woodland mushroom family (stands apart from the small pastel lawn mushrooms)
+    const shrooms = [[0, 0, 1.0, 0], [.22, .08, .72, 1], [-.18, .12, .62, 2]];
+    const capCols = [0xc9763f, 0xd68a4f, 0xb86636];
+    const stemMat = M(0xfff1dc, { rough: .9 });
+    shrooms.forEach(([px, pz, s, rot], i) => {
+      const m = new THREE.Group();
+      const stem = shadow(new THREE.Mesh(new THREE.CylinderGeometry(.045 * s, .062 * s, .22 * s, 10), stemMat));
+      stem.position.y = .11 * s; m.add(stem);
+      const cap = shadow(new THREE.Mesh(new THREE.SphereGeometry(.16 * s, 16, 12, 0, Math.PI * 2, 0, Math.PI * .58), M(capCols[i % 3], { rough: .62, env: .8 })));
+      cap.position.y = .22 * s; cap.scale.set(1.05, .82, 1.05); m.add(cap);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(.15 * s, .022 * s, 7, 20), M(0xfff1dc, { rough: .9 }));
+      rim.rotation.x = Math.PI / 2; rim.position.y = .205 * s; m.add(rim);
+      for (const [dx, dz, r] of [[.05, .05, .032], [-.06, .02, .026], [.01, -.07, .028], [-.02, .08, .02]]) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(r * s, 8, 6), M(0xfff7e8, { rough: .8 }));
+        dot.position.set(dx * s, .275 * s, dz * s); m.add(dot);
+      }
+      m.position.set(px, 0, pz); m.rotation.y = rot; g.add(m);
+    });
+    for (let i = 0; i < 4; i++) {
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(.028, .13, 5), M(i % 2 ? 0x5eb552 : 0x7dd17a, { rough: 1 }));
+      const a = i / 4 * Math.PI * 2 + .4;
+      blade.position.set(Math.cos(a) * .10, .065, Math.sin(a) * .10); blade.rotation.z = Math.cos(a) * .35; blade.rotation.x = Math.sin(a) * .35; g.add(blade);
+    }
+  }
+  return g;
+}
+
+// ---------- meadow friends (chibi v4: big glossy eyes, round heads, tiny outfits) ----------
 function buildFriend(key){
   const g=new THREE.Group();
-  const blob=(x,y,z,sx,sy,sz,color,rough=.92)=>{
-    const m=shadow(new THREE.Mesh(new THREE.SphereGeometry(1,20,16),M(color,{rough})));
-    m.scale.set(sx,sy,sz); m.position.set(x,y,z); g.add(m); return m;
-  };
-  const eyes=(y,z,gap=.17,r=.035)=>{
+  const eyes=[];
+  const E=(x,y,z,r,opts={})=>{ const e=chibiEye(g,x,y,z,{r,...opts}); eyes.push(e); return e; };
+  // blush + features are placed on the head ellipsoid surface
+  const makeFace=(H)=>({
+    surf:(dx,dy)=>H.rz*Math.sqrt(Math.max(0,1-(dx/H.rx)**2-(dy/H.ry)**2)),
+    eye:(dx,dy,r=H.rx*.22)=>E(dx,H.y+dy,H.rz*Math.sqrt(Math.max(0,1-(dx/H.rx)**2-(dy/H.ry)**2))-.02,r),
+    blush:(dx,dy,color=0xff9aae,rx=.095,ry=.06)=>chibiBlush(g,dx,H.y+dy,H.rz*Math.sqrt(Math.max(0,1-(dx/H.rx)**2-(dy/H.ry)**2))+.005,{rx,ry,color,opacity:.62}),
+  });
+
+  if(key==='hryunik'){ // piglet — soft pink, mint overalls, curly tail
+    const fur=0xffb9cb, dark=0xf497b2, cream=0xffe6ee, cloth=0x9fdfc9, clothD=0x7fcfb5;
+    ell(g,0,.52,0,.38,.40,.38,fur); // body
+    ell(g,0,.40,0,.385,.27,.385,cloth); // overalls bottom
+    ell(g,0,.60,.36,.24,.17,.085,cloth); // bib
     for(const s of[-1,1]){
-      const e=new THREE.Mesh(new THREE.SphereGeometry(r,10,8),new THREE.MeshBasicMaterial({color:0x3a2c2a}));
-      e.position.set(s*gap,y,z); g.add(e);
-      const h=new THREE.Mesh(new THREE.SphereGeometry(r*.32,8,6),new THREE.MeshBasicMaterial({color:0xffffff}));
-      h.position.set(s*gap-r*.3,y+r*.35,z+r*.72); g.add(h);
+      const strap=new THREE.Mesh(new THREE.CapsuleGeometry(.035,.12,6,10),clay(cloth,{rough:.9}));
+      strap.position.set(s*.15,.71,.31); strap.rotation.x=.18; strap.rotation.z=s*-.12; strap.castShadow=true; g.add(strap);
+      const btn=new THREE.Mesh(new THREE.SphereGeometry(.032,12,10),clay(0xffd166,{rough:.5})); btn.position.set(s*.07,.63,.447); g.add(btn);
     }
-  };
-  const cheek=(x,y,z,color=0xffb3c6)=>{
+    const H={y:1.2,rx:.54,ry:.50,rz:.50}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,fur);
+    for(const s of[-1,1]) roundEar(g,s*.36,H.y+.4,-.02,{color:dark,inner:0xffa9c2,r:.17,depth:.085,tilt:s*.5});
+    const F=makeFace(H);
+    F.eye(-.21,.02,.118); F.eye(.21,.02,.118);
+    const snout=ell(g,0,H.y-.11,H.rz*.93,.19,.14,.12,0xffa3bb,{rough:.75});
+    for(const s of[-1,1]) ell(g,s*.06,H.y-.10,H.rz*.93+.11,.032,.042,.02,0xe0728f,{rough:.6,cast:false});
+    chibiMouth(g,0,H.y-.225,H.rz*.93+.02,{s:.048,style:'smile'});
+    F.blush(-.38,-.07); F.blush(.38,-.07);
+    for(const s of[-1,1]){ chibiArm(g,s*.37,.64,.22,{color:fur,hand:dark,armR:.045,armLen:.09,handR:.06}); chibiFoot(g,s*.18,.075,.16,{color:0xf08fb0,rx:.12,ry:.075,rz:.15}); }
+    const tail=new THREE.Mesh(new THREE.TorusGeometry(.07,.025,8,16,Math.PI*1.4),clay(dark,{rough:.9}));
+    tail.position.set(0,.58,-.4); tail.rotation.y=Math.PI/2; g.add(tail);
+  } else if(key==='misha'){ // honey bear — warm brown, coral tee, honey pot
+    const fur=0xd99a5b, dark=0xc78545, cream=0xffe3b8, cloth=0xff9a82;
+    ell(g,0,.53,0,.40,.41,.39,fur);
+    ell(g,0,.45,0,.41,.25,.40,cloth); // coral tee
+    ell(g,0,.60,.39,.23,.16,.08,cloth); // tee chest
+    for(const s of[-1,1]){ const b=new THREE.Mesh(new THREE.SphereGeometry(.03,10,8),clay(0xfff1dc,{rough:.6})); b.position.set(s*.09,.69,.472); g.add(b); }
+    const H={y:1.22,rx:.56,ry:.52,rz:.52}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,fur);
+    for(const s of[-1,1]) roundEar(g,s*.36,H.y+.42,-.02,{color:dark,inner:0xf7c48a,r:.17,depth:.08});
+    const F=makeFace(H);
+    F.eye(-.22,.02,.125); F.eye(.22,.02,.125);
+    ell(g,0,H.y-.11,H.rz*.86,.20,.15,.12,cream,{rough:.9});
+    chibiNose(g,0,H.y-.065,H.rz*.86+.12,{color:0x5a4034,s:.052});
+    chibiMouth(g,0,H.y-.18,H.rz*.86+.115,{s:.05,style:'w'});
+    F.blush(-.38,-.07,0xffb08f); F.blush(.38,-.07,0xffb08f);
+    for(const s of[-1,1]){ chibiArm(g,s*.39,.66,.2,{color:fur,hand:dark,armR:.05,armLen:.1,handR:.065}); chibiFoot(g,s*.19,.075,.16,{color:dark,rx:.13,ry:.075,rz:.16}); }
+    // honey pot held by the right paw
+    const pot=new THREE.Mesh(new THREE.CylinderGeometry(.1,.13,.18,16),clay(0xffd27a,{rough:.45})); pot.position.set(.5,.44,.3); pot.castShadow=true; g.add(pot);
+    const rim=new THREE.Mesh(new THREE.TorusGeometry(.1,.025,8,16),clay(0xfff1d6,{rough:.8})); rim.rotation.x=Math.PI/2; rim.position.set(.5,.54,.3); g.add(rim);
+    ell(g,.5,.56,.3,.08,.025,.08,0xf6b23c,{rough:.4,cast:false});
+  } else if(key==='tisha'){ // donkey — periwinkle, long ears, mane tuft, star clip
+    const fur=0xb9bede, dark=0x989ec6, cream=0xeee8f8, earIn=0xf0b6cc;
+    ell(g,0,.52,0,.36,.38,.36,fur);
+    ell(g,0,.48,.22,.23,.27,.15,cream,{rough:.9}); // belly
+    const H={y:1.18,rx:.50,ry:.47,rz:.47}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,fur);
+    for(const s of[-1,1]) tallEar(g,s*.19,H.y+.36,-.02,{color:fur,inner:earIn,w:.085,h:.33,depth:.07,tilt:s*.2});
+    // floppy mane tuft
+    ell(g,0,H.y+.42,-.12,.12,.12,.12,dark); ell(g,0,H.y+.3,-.2,.11,.12,.11,dark); ell(g,0,H.y+.16,-.24,.1,.11,.1,dark);
+    const F=makeFace(H);
+    F.eye(-.19,.02,.112); F.eye(.19,.02,.112);
+    ell(g,0,H.y-.12,H.rz*.88,.18,.14,.12,cream,{rough:.9});
+    for(const s of[-1,1]) ell(g,s*.055,H.y-.09,H.rz*.88+.11,.022,.028,.015,0x6d6390,{rough:.6,cast:false});
+    chibiMouth(g,0,H.y-.22,H.rz*.88+.10,{s:.048,style:'smile'});
+    F.blush(-.35,-.06,0xf59bb5); F.blush(.35,-.06,0xf59bb5);
+    for(const s of[-1,1]){ chibiArm(g,s*.36,.62,.2,{color:fur,hand:dark,armR:.045,armLen:.09,handR:.06}); chibiFoot(g,s*.18,.075,.15,{color:dark,rx:.12,ry:.075,rz:.15}); }
+    const tl=new THREE.Mesh(new THREE.CylinderGeometry(.022,.028,.42,8),clay(dark,{rough:.9})); tl.position.set(0,.55,-.4); tl.rotation.x=.55; tl.castShadow=true; g.add(tl);
+    ell(g,0,.36,-.52,.085,.11,.085,dark);
+    // little daisy clip tucked by the ear
+    const flower=new THREE.Group();
+    for(let i=0;i<5;i++){ const a=i/5*Math.PI*2; ell(flower,Math.cos(a)*.055,Math.sin(a)*.055,0,.045,.045,.03,0xfffdf5,{rough:.85,cast:false}); }
+    ell(flower,0,0,.02,.04,.04,.035,0xffd166,{rough:.6,cast:false});
+    flower.position.set(.36,H.y+.26,.22); flower.rotation.set(0,.5,0); g.add(flower);
+  } else if(key==='pryg'){ // rabbit gardener — white fur, blue overalls, red scarf (ref style)
+    const fur=0xfff6ec, cream=0xffffff, earIn=0xffb6cb, blue=0x5f9fd4, blueD=0x4a87bd, red=0xe8604f;
+    ell(g,0,.52,0,.36,.38,.36,fur);
+    ell(g,0,.40,0,.37,.26,.37,blue); // overalls bottom
+    ell(g,0,.60,.36,.23,.17,.085,blue); // bib
     for(const s of[-1,1]){
-      const c=new THREE.Mesh(new THREE.SphereGeometry(.1,10,8),M(color,{rough:1,transparent:true,opacity:.72}));
-      c.scale.set(1.1,.7,.4); c.position.set(s*x,y,z); g.add(c);
+      const strap=new THREE.Mesh(new THREE.CapsuleGeometry(.035,.12,6,10),clay(blueD,{rough:.9}));
+      strap.position.set(s*.14,.71,.31); strap.rotation.x=.18; strap.rotation.z=s*-.12; strap.castShadow=true; g.add(strap);
+      const btn=new THREE.Mesh(new THREE.SphereGeometry(.032,12,10),clay(0xffd166,{rough:.5})); btn.position.set(s*.07,.63,.447); g.add(btn);
     }
-  };
-  if(key==='hryunik'){ // piglet — soft pink, round, little ears + snout
-    blob(0,.56,0,.42,.44,.42,0xffc2d3); // body
-    blob(0,.48,.3,.26,.3,.22,0xffe2ea); // belly
-    const head=blob(0,1.05,.1,.38,.36,.36,0xffcbd9);
+    const H={y:1.2,rx:.54,ry:.50,rz:.50}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,fur);
+    for(const s of[-1,1]) tallEar(g,s*.17,H.y+.36,-.02,{color:fur,inner:earIn,w:.105,h:.38,depth:.08,tilt:s*.16});
+    const F=makeFace(H);
+    F.eye(-.2,.02,.12); F.eye(.2,.02,.12);
+    ell(g,0,H.y-.12,H.rz*.86,.19,.14,.12,cream,{rough:.9});
+    chibiNose(g,0,H.y-.09,H.rz*.86+.115,{color:0xff8fa8,s:.042});
+    chibiMouth(g,0,H.y-.19,H.rz*.86+.11,{s:.048,style:'w'});
+    F.blush(-.36,-.07,0xff9db4); F.blush(.36,-.07,0xff9db4);
+    // red scarf
+    const scarf=new THREE.Mesh(new THREE.TorusGeometry(.33,.062,12,28),clay(red,{rough:.88})); scarf.rotation.x=Math.PI/2; scarf.scale.set(1,1,.92); scarf.position.set(0,.78,.02); scarf.castShadow=true; g.add(scarf);
+    const flap=new THREE.Mesh(new THREE.BoxGeometry(.11,.2,.045),clay(red,{rough:.88})); flap.position.set(.25,.68,.335); flap.rotation.set(.12,.25,.32); flap.castShadow=true; g.add(flap);
+    for(const s of[-1,1]){ chibiArm(g,s*.36,.63,.24,{color:fur,hand:fur,armR:.045,armLen:.09,handR:.06}); chibiFoot(g,s*.19,.075,.17,{color:fur,rx:.14,ry:.075,rz:.19}); }
+    ell(g,0,.42,-.37,.11,.11,.11,0xffffff,{rough:.95}); // fluffy tail
+    // little carrot in paw
+    const carrot=new THREE.Mesh(new THREE.ConeGeometry(.045,.16,10),clay(0xff9a3c,{rough:.6})); carrot.position.set(.42,.5,.32); carrot.rotation.z=-.5; carrot.castShadow=true; g.add(carrot);
+    ell(g,.37,.58,.32,.05,.04,.04,0x6cc46f,{rough:.8});
+  } else if(key==='romashka'){ // owl — cream feathers, big round glasses, book
+    const base=0xe9d2ab, dark=0xcfb083, cream=0xfff4e0, beakC=0xffb347;
+    ell(g,0,.60,0,.42,.50,.38,base);
+    ell(g,0,.56,.26,.28,.36,.16,cream,{rough:.9});
+    const H={y:1.26,rx:.46,ry:.42,rz:.42}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,base);
+    for(const s of[-1,1]){ const tuft=ell(g,s*.3,H.y+.34,-.02,.08,.17,.07,dark,{rot:[0,0,s*.32]}); }
+    // big face discs + glossy eyes + spectacles
     for(const s of[-1,1]){
-      const ear=new THREE.Mesh(new THREE.ConeGeometry(.12,.22,10),M(0xffa9c0,{rough:.9}));
-      ear.position.set(s*.25,1.35,.06); ear.rotation.z=s*.35; ear.castShadow=true; g.add(ear);
+      ell(g,s*.18,H.y+.03,H.rz*.82,.17,.17,.06,cream,{rough:.9});
+      const e=chibiEye(g,s*.18,H.y+.03,H.rz*.82+.05,{r:.095}); eyes.push(e);
+      const ring=new THREE.Mesh(new THREE.TorusGeometry(.12,.014,8,22),clay(0x9a6b45,{rough:.6})); ring.position.set(s*.18,H.y+.03,H.rz*.82+.075); g.add(ring);
     }
-    const snout=blob(0,1.0,.43,.15,.11,.1,0xff9fb8);
-    for(const s of[-1,1]){const n=new THREE.Mesh(new THREE.SphereGeometry(.022,8,6),M(0xe27a97));n.position.set(s*.05,1.0,.52);g.add(n);}
-    eyes(1.13,.43,.15,.036);
-    cheek(.25,.98,.38);
-    // tiny arms + hooves
-    for(const s of[-1,1]){const a=blob(s*.39,.62,.12,.1,.2,.1,0xffc2d3);a.rotation.z=s*.3;
-      const foot=blob(s*.2,.07,.08,.13,.08,.16,0xf09bb4);}
-    // curly tail
-    const tail=new THREE.Mesh(new THREE.TorusGeometry(.07,.025,6,12,Math.PI*1.4),M(0xffa9c0,{rough:.9}));
-    tail.position.set(0,.6,-.42); tail.rotation.y=Math.PI/2; g.add(tail);
-    // little green scarf
-    const scarf=new THREE.Mesh(new THREE.TorusGeometry(.2,.05,8,18),M(0xa8e2cf,{rough:.9})); scarf.rotation.x=Math.PI/2; scarf.position.set(0,.82,.06); g.add(scarf);
-  } else if(key==='misha'){ // honey bear
-    blob(0,.66,0,.5,.52,.46,0xe8b878);
-    blob(0,.56,.32,.32,.36,.24,0xffe6bd);
-    blob(0,1.28,.08,.42,.4,.39,0xeec287);
-    for(const s of[-1,1]){
-      const ear=blob(s*.3,1.6,.02,.14,.14,.1,0xe2ab6a);
-      const inn=blob(s*.3,1.6,.1,.075,.075,.05,0xffd9b0);
-    }
-    blob(0,1.2,.42,.15,.12,.11,0xffe6bd);
-    const nose=blob(0,1.24,.52,.055,.045,.04,0x5a4034); eyes(1.34,.45,.17,.038);
-    cheek(.27,1.18,.36,0xffc4a8);
-    for(const s of[-1,1]){blob(s*.48,.72,.12,.12,.24,.12,0xe8b878); blob(s*.24,.08,.08,.16,.09,.2,0xd9a261);}
-    // honey pot in one paw
-    const pot=new THREE.Mesh(new THREE.CylinderGeometry(.1,.13,.18,12),M(0xffd27a,{rough:.5})); pot.position.set(.55,.42,.22); g.add(pot);
-    const potRim=new THREE.Mesh(new THREE.TorusGeometry(.1,.025,6,14),M(0xfff1d6,{rough:.8})); potRim.rotation.x=Math.PI/2; potRim.position.set(.55,.52,.22); g.add(potRim);
-    // red-ish tunic
-    const tee=new THREE.Mesh(new THREE.CylinderGeometry(.48,.52,.34,18),M(0xff9f8a,{rough:.9})); tee.position.y=.82; g.add(tee);
-  } else if(key==='tisha'){ // donkey
-    blob(0,.62,0,.4,.42,.44,0xbfc3dc);
-    blob(0,1.08,.08,.34,.34,.34,0xc9cce4);
-    for(const s of[-1,1]){
-      const ear=blob(s*.18,1.5,.02,.09,.26,.07,0xb4b8d2); ear.rotation.z=s*.22;
-      const inn=blob(s*.18,1.48,.085,.045,.16,.03,0xe9b8cb); inn.rotation.z=s*.22;
-    }
-    blob(0,1.02,.38,.17,.14,.12,0xe4d6e6);
-    for(const s of[-1,1]){const n=new THREE.Mesh(new THREE.SphereGeometry(.022,8,6),M(0x5a5068));n.position.set(s*.055,1.05,.49);g.add(n);}
-    eyes(1.18,.4,.16,.036);
-    // floppy mane
-    for(let i=0;i<4;i++){const m=blob(0,1.3-i*.12,-.12-i*.02,.07,.12,.1,0x8f93b8);}
-    for(const s of[-1,1]){blob(s*.38,.6,.12,.09,.2,.09,0xbfc3dc); blob(s*.2,.07,.06,.12,.08,.15,0x8f93b8);}
-    // tail with tuft
-    const tl=new THREE.Mesh(new THREE.CylinderGeometry(.025,.03,.45,6),M(0xbfc3dc)); tl.position.set(0,.62,-.46); tl.rotation.x=.5; g.add(tl);
-    blob(0,.4,-.58,.09,.12,.09,0x8f93b8);
-    // little bow / daisy
-    const star=makeGlow(0xfff0b0,.5,.5); star.position.set(0,1.36,.06); g.add(star);
-  } else if(key==='pryg'){ // rabbit
-    blob(0,.58,0,.4,.42,.4,0xfff2e4);
-    blob(0,1.1,.08,.34,.33,.33,0xfff6ec);
-    for(const s of[-1,1]){
-      const ear=blob(s*.15,1.68,-.02,.09,.36,.08,0xfff2e4); ear.rotation.z=s*.16;
-      const inn=blob(s*.15,1.68,.055,.045,.27,.03,0xffb8cc); inn.rotation.z=s*.16;
-    }
-    eyes(1.16,.4,.15,.038);
-    const nose=blob(0,1.06,.42,.045,.035,.035,0xff9bb6);
-    cheek(.23,1.02,.36);
-    for(const s of[-1,1]){blob(s*.36,.58,.14,.09,.2,.09,0xfff2e4); blob(s*.24,.1,.14,.16,.1,.24,0xead6c2);}
-    blob(0,.52,-.42,.15,.15,.15,0xffffff);
-    // little carrot badge
-    const c=new THREE.Mesh(new THREE.ConeGeometry(.045,.15,8),M(0xff9a3c)); c.position.set(.36,.75,.24); c.rotation.z=-.5; g.add(c);
-  } else if(key==='romashka'){ // owl
-    blob(0,.68,0,.4,.48,.36,0xe6cfa8);
-    blob(0,.64,.28,.27,.34,.16,0xfff1d8);
-    blob(0,1.22,.06,.36,.32,.32,0xe6cfa8);
-    for(const s of[-1,1]){
-      const tuft=blob(s*.26,1.5,.02,.08,.18,.08,0xd6b98c); tuft.rotation.z=s*.35;
-      const disc=blob(s*.17,1.24,.3,.16,.16,.06,0xfff6e6);
-      const eye=new THREE.Mesh(new THREE.SphereGeometry(.085,12,10),new THREE.MeshBasicMaterial({color:0x4a3630})); eye.position.set(s*.17,1.24,.36); g.add(eye);
-      const hi=new THREE.Mesh(new THREE.SphereGeometry(.03,8,6),new THREE.MeshBasicMaterial({color:0xffffff})); hi.position.set(s*.17-.03,1.27,.42); g.add(hi);
-    }
-    const beak=new THREE.Mesh(new THREE.ConeGeometry(.07,.14,8),M(0xffb84d)); beak.rotation.x=Math.PI/2; beak.position.set(0,1.12,.44); g.add(beak);
-    // wings
-    for(const s of[-1,1]){const w=blob(s*.42,.7,.02,.1,.26,.16,0xd6b98c); w.rotation.z=s*.2;}
-    // little spectacles
-    for(const s of[-1,1]){const r=new THREE.Mesh(new THREE.TorusGeometry(.1,.014,6,16),M(0xb08a62)); r.position.set(s*.17,1.24,.4); g.add(r);}
-    for(const s of[-1,1])blob(s*.14,.08,.08,.1,.06,.14,0xffc84d);
-    // book
-    const bk=new THREE.Mesh(new THREE.BoxGeometry(.24,.03,.32),M(0x9bb8e8)); bk.position.set(.42,.56,.24); bk.rotation.y=.4; g.add(bk);
-  } else if(key==='ulya'){ // squirrel
-    blob(0,.58,0,.34,.38,.34,0xf2ab72);
-    blob(0,.54,.24,.22,.28,.16,0xffe6c8);
-    blob(0,1.02,.08,.32,.3,.3,0xf2ab72);
-    for(const s of[-1,1]){
-      const ear=blob(s*.22,1.28,.02,.08,.16,.07,0xe8995e); ear.rotation.z=s*.25;
-      const inn=blob(s*.22,1.28,.08,.04,.09,.03,0xffd0b0);
-    }
-    eyes(1.08,.38,.14,.038);
-    const nose=blob(0,.98,.4,.04,.03,.03,0xb86a4c);
-    cheek(.22,.94,.34,0xffb8a8);
-    blob(0,.06,.1,.13,.07,.18,0xe8995e);
-    for(const s of[-1,1])blob(s*.16,.07,.12,.11,.07,.17,0xe8995e);
+    const bridge=new THREE.Mesh(new THREE.CapsuleGeometry(.012,.1,4,8),clay(0x9a6b45,{rough:.6})); bridge.rotation.z=Math.PI/2; bridge.position.set(0,H.y+.03,H.rz*.82+.075); g.add(bridge);
+    // beak
+    const beak=new THREE.Mesh(new THREE.ConeGeometry(.065,.14,12),clay(beakC,{rough:.55})); beak.rotation.x=Math.PI/2; beak.position.set(0,H.y-.09,H.rz*.88+.03); beak.castShadow=true; g.add(beak);
+    chibiBlush(g,-.31,H.y-.05,H.rz*.8,{rx:.085,ry:.055,color:0xffb0a0});
+    chibiBlush(g,.31,H.y-.05,H.rz*.8,{rx:.085,ry:.055,color:0xffb0a0});
+    for(const s of[-1,1]){ const w=ell(g,s*.42,.64,.02,.1,.27,.16,dark,{rot:[0,0,s*.22]}); }
+    for(const s of[-1,1]) ell(g,s*.15,.06,.12,.1,.06,.14,0xffc84d,{rough:.7});
+    // book tucked in right wing
+    const bk=new THREE.Mesh(new THREE.BoxGeometry(.24,.035,.3),clay(0x9bb8e8,{rough:.7})); bk.position.set(.46,.56,.26); bk.rotation.set(.1,.45,.05); bk.castShadow=true; g.add(bk);
+    const pages=new THREE.Mesh(new THREE.BoxGeometry(.21,.02,.27),clay(0xfffdf7,{rough:.9})); pages.position.set(.46,.575,.26); pages.rotation.set(.1,.45,.05); g.add(pages);
+  } else if(key==='ulya'){ // squirrel artist — orange fur, fluffy tail, pink beret, brush & palette
+    const fur=0xf0a05e, dark=0xdc8746, cream=0xffe9cf, earIn=0xffc9a8, beret=0xffb3c6;
+    ell(g,0,.52,0,.33,.36,.32,fur);
+    ell(g,0,.50,.22,.21,.26,.14,cream,{rough:.9});
+    const H={y:1.14,rx:.48,ry:.45,rz:.45}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,fur);
+    for(const s of[-1,1]) roundEar(g,s*.28,H.y+.34,-.02,{color:dark,inner:earIn,r:.125,depth:.065});
+    const F=makeFace(H);
+    F.eye(-.18,.02,.108); F.eye(.18,.02,.108);
+    ell(g,0,H.y-.1,H.rz*.86,.17,.13,.11,cream,{rough:.9});
+    chibiNose(g,0,H.y-.075,H.rz*.86+.105,{color:0x9a5a3c,s:.038});
+    chibiMouth(g,0,H.y-.165,H.rz*.86+.10,{s:.045,style:'w'});
+    F.blush(-.32,-.06,0xff9a8f); F.blush(.32,-.06,0xff9a8f);
     // big fluffy tail curling up behind
-    const tail1=blob(.05,.7,-.42,.26,.36,.22,0xe8995e); tail1.rotation.x=-.35;
-    blob(.02,1.18,-.5,.2,.22,.18,0xf6b888);
-    // paintbrush
-    const br=new THREE.Mesh(new THREE.CylinderGeometry(.022,.028,.5,6),M(0xc9a27a)); br.position.set(.4,.52,.28); br.rotation.z=-.5; g.add(br);
-    const tip=blob(.54,.72,.32,.07,.09,.05,0xff9db8); tip.rotation.z=-.5;
-    // paint palette
-    const pal=new THREE.Mesh(new THREE.CylinderGeometry(.16,.16,.025,14,1,false,0,Math.PI*1.7),M(0xfff2de)); pal.position.set(-.36,.52,.24); pal.rotation.x=Math.PI/2; pal.rotation.z=.5; g.add(pal);
-    [[PAL.pink,-.4,.56], [PAL.yellow,-.33,.58], [0xa8e2cf,-.37,.49]].forEach(([c,x,y])=>{const d=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),M(c,{rough:.6})); d.position.set(x,y,.28); g.add(d);});
+    ell(g,0,.52,-.36,.23,.28,.2,dark,{rot:[-.25,0,0]});
+    ell(g,0,.94,-.46,.25,.27,.2,dark);
+    ell(g,0,1.3,-.4,.2,.22,.17,0xf8b27a);
+    // pink beret
+    const ber=ell(g,.08,H.y+.42,-.01,.26,.085,.24,beret,{rough:.9,rot:[0,0,-.14]});
+    ell(g,.08,H.y+.49,-.01,.03,.03,.03,beret,{rough:.9});
+    for(const s of[-1,1]){ chibiArm(g,s*.33,.6,.2,{color:fur,hand:cream,armR:.045,armLen:.085,handR:.058}); chibiFoot(g,s*.17,.07,.14,{color:dark,rx:.11,ry:.07,rz:.15}); }
+    // paintbrush + palette
+    const br=new THREE.Mesh(new THREE.CylinderGeometry(.02,.026,.46,8),clay(0xc9a27a,{rough:.8})); br.position.set(.4,.52,.28); br.rotation.z=-.5; br.castShadow=true; g.add(br);
+    ell(g,.5,.72,.3,.065,.085,.05,0xff9db8,{rough:.6,rot:[0,0,-.5]});
+    const pal=new THREE.Mesh(new THREE.CylinderGeometry(.15,.15,.025,16,1,false,0,Math.PI*1.7),clay(0xfff2de,{rough:.85})); pal.position.set(-.36,.52,.24); pal.rotation.set(Math.PI/2,0,.5); pal.castShadow=true; g.add(pal);
+    [[0xff9db8,-.4,.56], [0xffe07a,-.33,.58], [0xa8e2cf,-.37,.49]].forEach(([c,x,y])=>{ ell(g,x,y,.28,.035,.035,.03,c,{rough:.6,cast:false}); });
   }
-  g.traverse(o=>{ if(o.isMesh && !o.material?.isMeshBasicMaterial){ o.castShadow=true; o.receiveShadow=true; } });
+  g.traverse(o=>{ if(o.isMesh && !o.material?.isMeshBasicMaterial){ o.castShadow=true; } });
+  g.userData.eyes=eyes;
   return g;
 }
 
@@ -857,13 +950,19 @@ function friendTick(W, f, u, time, dt) {
   f.rotation.y = ai.heading + spin;
   f.rotation.z = rotZ;
   f.scale.set(sxz, sy, sxz);
+  // occasional chibi blink
+  if (u.eyes && u.eyes.length) {
+    const bt = (time + u.ph * 1.3) % 3.9;
+    const lid = bt > 3.76 ? .12 : 1;
+    for (const e of u.eyes) e.scale.y = lid;
+  }
   // floating emote bubble
   if (u.emote) {
     if (u.emoteT > 0) {
       u.emoteT -= dt;
       const k = 1 - Math.max(0, u.emoteT) / 1.7;
       u.emote.visible = true;
-      u.emote.position.set(ai.x, f.position.y + 1.5 + k * .5, ai.z);
+      u.emote.position.set(ai.x, f.position.y + 1.72 + k * .5, ai.z);
       u.emote.scale.setScalar(.34 + Math.sin(Math.min(1, k * 2.5) * Math.PI * .5) * .07);
       u.emote.material.opacity = Math.min(1, Math.max(0, u.emoteT) * 2.2);
     } else if (u.emote.visible) { u.emote.visible = false; u.emote.material.opacity = 0; }
@@ -1651,7 +1750,7 @@ export class SeasonDrift {
 
 // ---------- assemble world ----------
 export function buildWorld(scene){
-  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],winGlows:[],_party:false,_rainy:false,hammyPos:null};
+  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],forageNodes:[],winGlows:[],_party:false,_rainy:false,hammyPos:null};
   scene.add(buildGround());
 
   // ---- houses (classic + strawberry, switchable) ----
@@ -1770,6 +1869,15 @@ export function buildWorld(scene){
     mg.position.set(m.x,groundHeightAtSafe(m.x,m.z),m.z); mg.scale.setScalar(m.scale); scene.add(mg);
   });
 
+  // wild forageables (berry bushes, clover patches, mushroom clusters) — clickable on the island
+  for(const sp of FORAGE_SPOTS){
+    const node=buildForageNode(sp.item);
+    const size=(sp.scale??1)*(sp.item==='clover'?1.45:sp.item==='mushroom'?1.25:1.08);
+    node.position.set(sp.x,groundHeightAtSafe(sp.x,sp.z),sp.z); node.rotation.y=sp.rot||0; node.scale.setScalar(size);
+    node.userData={...(node.userData||{}),forageId:sp.id,item:sp.item,baseScale:size,phase:(sp.x*1.7+sp.z*2.3)%6.283,hover:false};
+    scene.add(node); W.forageNodes.push(node);
+  }
+
   // lanterns (built-in)
   for(const p of LANTERNS){
     const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=p.x*.7+p.z*.3; scene.add(l); W.lanterns.push(l);
@@ -1824,6 +1932,11 @@ export function buildWorld(scene){
 export function updateWorld(W,time,dt){
   const nf=W._night||0;
   for(const f of W.flowers)f.rotation.z=Math.sin(time*1.6+f.userData.sway)*.09;
+  if(W.forageNodes)for(const n of W.forageNodes){
+    if(!n.visible)continue;
+    const u=n.userData, k=u.baseScale*(1+Math.sin(time*1.9+u.phase)*.025+(u.hover?.09:0));
+    n.scale.setScalar(k); n.rotation.z=Math.sin(time*1.5+u.phase)*.035;
+  }
   for(const l of [...W.lanterns, ...(W.decorLanterns||[])]){
     if(!l.visible)continue;
     const k=.75+Math.sin(time*3+l.userData.ph)*.25;

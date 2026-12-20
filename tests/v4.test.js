@@ -6,7 +6,7 @@ import {
 } from '../clock.js';
 import {
   FRIEND_SPOTS, WANDER_SPOTS, WALK_R, HOME, RUG, RUG_Y, GROUND_Y, CAKE_Y, TABLE,
-  DECOR_LANTERNS, DECOR_FLOWERBEDS, groundHeightAt, hitsSolid, validateLayout, pathStones,
+  DECOR_LANTERNS, DECOR_FLOWERBEDS, FORAGE_SPOTS, groundHeightAt, hitsSolid, validateLayout, pathStones,
 } from '../layout.js';
 import {
   BODY, HEAD, FEET, FEET_Y, EYES, MUZZLE, NOSE, MOUTH, CHEEKS, BLUSH, EARS, PAWS, TAIL,
@@ -19,6 +19,7 @@ import {
 import {
   createState, loadState, saveState, clearState, processVisit, questProgress,
   addItem, addCoins, itemCount, SAVE_KEY, LEGACY_KEYS,
+  ensureForageDay, isForageTaken, takeForage, forageRemaining,
 } from '../save.js';
 import {
   ITEMS, CROPS, FOOD_IDS, COOK_RECIPES, GATHER_SPOTS, DECOR_SHOP, HOUSE_SHOP, SHOP_SEEDS,
@@ -134,6 +135,8 @@ describe('layout (spacious diorama without intersections)', () => {
     expect(v.friendBlocked).toEqual([]);
     expect(v.wanderBlocked).toEqual([]);
     expect(v.decorBad).toBe(0);
+    expect(v.forageBad).toEqual([]);
+    expect(v.forageDup).toBe(0);
   });
 
   test('ground heights: rug / rings / grass; cake sits on the table', () => {
@@ -182,13 +185,13 @@ describe('layout (spacious diorama without intersections)', () => {
 
 describe('hamster rig math (feet on ground, features not buried)', () => {
   test('body / head / feet invariants', () => {
-    expect(BODY.ry * 2).toBeCloseTo(1.2152, 3);
+    expect(BODY.ry * 2).toBeCloseTo(0.84, 3); // chibi v4 proportions
     const bottom = BODY.y - BODY.ry, top = BODY.y + BODY.ry;
     expect(bottom).toBeGreaterThan(0);
     expect(top).toBeLessThan(HEAD.y); // head overlaps body a bit
     expect(HEAD.y + HEAD.ry).toBeGreaterThan(HEAD.y);
     // feet: bottom touches exactly y = 0
-    expect(FEET_Y - 0.13 * 0.55).toBeCloseTo(0, 6);
+    expect(FEET_Y - 0.075).toBeCloseTo(0, 6);
     expect(FEET.every(f => f.y === FEET_Y)).toBe(true);
     // tail behind the body: its back end sticks out past the body's back
     expect(TAIL.z).toBeLessThan(0);
@@ -207,7 +210,8 @@ describe('hamster rig math (feet on ground, features not buried)', () => {
     expect(MUZZLE.z).toBeGreaterThan(0.3);
     expect(mz).toBeGreaterThan(0.3);
     expect(NOSE.z).toBeGreaterThan(MUZZLE.z);
-    expect(MOUTH.z).toBeGreaterThanOrEqual(NOSE.z);
+    expect(MOUTH.z).toBeGreaterThan(headSurfaceZ(MOUTH.x, MOUTH.y));
+    expect(MOUTH.y).toBeLessThan(NOSE.y);
     expect(NOSE.z - FEATURE_REACH.noseFront).toBeGreaterThan(0.3);
     for (const c of CHEEKS) expect(c.z).toBeGreaterThan(0.2);
     for (const b of BLUSH) expect(b.z).toBeGreaterThan(0.25);
@@ -345,6 +349,8 @@ describe('save v4: clock, story, house, decor, album + legacy migration', () => 
     expect(s.decor).toEqual({ lanterns: 0, flowerbeds: 0 });
     expect(s.album).toEqual([]);
     expect(s.gatherDay).toBeNull();
+    expect(s.forageDay).toBeNull();
+    expect(s.forageTaken).toEqual([]);
     expect(s.realBdayGreeted).toBeNull();
     for (const k of ['cook', 'fish', 'gather', 'decor', 'chapters', 'sleeps', 'storyDays']) expect(s.counters[k]).toBe(0);
     // explicit baseDate wins
@@ -484,7 +490,10 @@ describe('v4 content: extras, recipes, gather, decor, house', () => {
       expect(FOOD_IDS).toContain(sp.item);
       expect(sp.max).toBeGreaterThanOrEqual(1);
       expect(sp.max).toBeLessThanOrEqual(2);
+      expect(sp.nodes).toBe(FORAGE_SPOTS.filter(f => f.item === sp.item).length);
+      expect(sp.where).toBeTruthy();
     }
+    expect(FORAGE_SPOTS.length).toBe(GATHER_SPOTS.reduce((n, sp) => n + sp.nodes, 0));
     for (const d of DECOR_SHOP) { expect(d.price).toBeGreaterThan(0); expect(d.max).toBe(4); expect(d.name).toBeTruthy(); }
     expect(DECOR_SHOP.map(d => d.id).sort()).toEqual(['flowerbed', 'lantern']);
     expect(HOUSE_SHOP.price).toBe(80);
@@ -493,5 +502,68 @@ describe('v4 content: extras, recipes, gather, decor, house', () => {
     for (const a of ACHIEVEMENTS) expect(!!a.test(createState({ name: 'A' }))).toBe(false);
     for (const m of Object.values(MOODLETS)) expect(m.ico).toBeTruthy();
     expect(PLOT_COUNT).toBe(6);
+  });
+});
+
+describe('v4 wild forageables: island plants & mushrooms for cooking', () => {
+  test('forage spots are valid, unique and grow every ingredient recipes need', () => {
+    const ids = new Set();
+    for (const f of FORAGE_SPOTS) {
+      expect(ids.has(f.id)).toBe(false); ids.add(f.id);
+      expect(['berry', 'clover', 'mushroom']).toContain(f.item);
+      expect(ITEMS[f.item].kind).toBe('gather');
+      expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(WALK_R);
+      expect(hitsSolid(f.x, f.z, 0)).toBe(false);
+    }
+    // every recipe ingredient is obtainable: farm crops, shop treats, or forageable with enough nodes per day
+    for (const r of COOK_RECIPES) {
+      for (const [id, n] of Object.entries(r.need)) {
+        const it = ITEMS[id];
+        if (CROPS[id] || it.kind === 'treat') continue;
+        expect(it.kind).toBe('gather');
+        const nodes = FORAGE_SPOTS.filter(f => f.item === id).length;
+        expect(nodes).toBeGreaterThanOrEqual(n);
+      }
+    }
+    // all three forageables actually feed recipes
+    const used = new Set(COOK_RECIPES.flatMap(r => Object.keys(r.need)));
+    for (const id of ['berry', 'clover', 'mushroom']) expect(used.has(id)).toBe(true);
+  });
+
+  test('forage lifecycle: pick once, blocked again same day, regrows next morning', () => {
+    const st = memStorage();
+    const s = createState({ name: 'A', now: new Date(2026, 11, 17, 10) });
+    const day = '2026-12-17';
+    expect(forageRemaining(s, day, FORAGE_SPOTS)).toBe(FORAGE_SPOTS.length);
+    expect(isForageTaken(s, day, 'berry_0')).toBe(false);
+    expect(takeForage(s, day, 'berry_0')).toBe(true);
+    expect(isForageTaken(s, day, 'berry_0')).toBe(true);
+    expect(takeForage(s, day, 'berry_0')).toBe(false); // already picked today
+    expect(forageRemaining(s, day, FORAGE_SPOTS)).toBe(FORAGE_SPOTS.length - 1);
+    expect(s.forageDay).toBe(day);
+    // the next game day resets the wild harvest (even if less was picked)
+    expect(forageRemaining(s, '2026-12-18', FORAGE_SPOTS)).toBe(FORAGE_SPOTS.length);
+    expect(s.forageDay).toBe('2026-12-18');
+    expect(s.forageTaken).toEqual([]);
+    expect(isForageTaken(s, '2026-12-18', 'berry_0')).toBe(false);
+    // persistence keeps today's picks
+    expect(takeForage(s, '2026-12-18', 'mushroom_2')).toBe(true);
+    expect(saveState(s, st, 1000)).toBe(true);
+    const l = loadState(st);
+    expect(l.forageDay).toBe('2026-12-18');
+    expect(l.forageTaken).toEqual(['mushroom_2']);
+    expect(isForageTaken(l, '2026-12-18', 'mushroom_2')).toBe(true);
+  });
+
+  test('old saves without forage fields normalize to a fresh morning', () => {
+    const st = memStorage();
+    const old = { name: 'B', birthday: { month: 12, day: 16 }, createdAt: Date.now(), baseDate: '2026-12-17' };
+    st.setItem(SAVE_KEY, JSON.stringify(old));
+    const l = loadState(st);
+    expect(l.forageDay).toBeNull();
+    expect(l.forageTaken).toEqual([]);
+    expect(ensureForageDay(l, '2026-12-17')).toBe(true);
+    expect(l.forageDay).toBe('2026-12-17');
+    expect(ensureForageDay(l, '2026-12-17')).toBe(false);
   });
 });

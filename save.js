@@ -45,6 +45,8 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     houseOwned: { classic: true, strawberry: false },
     decor: { lanterns: 0, flowerbeds: 0 },
     gatherDay: null,
+    forageDay: null,
+    forageTaken: [],
     album: [],
   };
 }
@@ -71,6 +73,8 @@ function mergeDefaults(state) {
   out.houseOwned = { classic: true, strawberry: false, ...(state.houseOwned || {}) };
   out.house = out.houseOwned[state.house] ? state.house : 'classic';
   out.decor = { lanterns: 0, flowerbeds: 0, ...(state.decor || {}) };
+  out.forageDay = typeof state.forageDay === 'string' ? state.forageDay : null;
+  out.forageTaken = Array.isArray(state.forageTaken) ? state.forageTaken.filter(x => typeof x === 'string').slice(0, 64) : [];
   out.album = Array.isArray(state.album) ? state.album.slice(-6) : [];
   out.v = SAVE_VERSION;
   return out;
@@ -111,6 +115,36 @@ export function clearState(storage) {
     storage.removeItem(SAVE_KEY);
     for (const k of LEGACY_KEYS) storage.removeItem(k);
   } catch (e) {}
+}
+
+// ---------- wild forageables (grow around the island, regrow each game day) ----------
+export function ensureForageDay(state, dayKey) {
+  if (!state) return false;
+  if (state.forageDay !== dayKey || !Array.isArray(state.forageTaken)) {
+    state.forageDay = dayKey;
+    state.forageTaken = [];
+    return true;
+  }
+  return false;
+}
+export function isForageTaken(state, dayKey, nodeId) {
+  if (!state) return false;
+  ensureForageDay(state, dayKey);
+  return state.forageTaken.includes(nodeId);
+}
+// marks a node as picked today; returns false if it was already taken
+export function takeForage(state, dayKey, nodeId) {
+  if (!state || !nodeId) return false;
+  ensureForageDay(state, dayKey);
+  if (state.forageTaken.includes(nodeId)) return false;
+  state.forageTaken.push(nodeId);
+  return true;
+}
+export function forageRemaining(state, dayKey, nodes = []) {
+  if (!state) return 0;
+  ensureForageDay(state, dayKey);
+  const taken = new Set(state.forageTaken);
+  return nodes.reduce((n, node) => n + (taken.has(node.id) ? 0 : 1), 0);
 }
 
 // ---------- inventory / coins ----------

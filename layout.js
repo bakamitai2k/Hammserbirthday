@@ -69,6 +69,22 @@ export const DECOR_FLOWERBEDS = [
   { x: -4.7, z: -0.5 }, { x: 6.6, z: 2.9 }, { x: 3.8, z: 4.7 }, { x: -2.9, z: -1.2 },
 ];
 
+// wild forageables growing around the island: berry bushes, clover patches and
+// mushroom clusters. Clicked in the 3D world, they go into the bag and regrow
+// every game morning. Positions keep clear of zones, paths, decor and friends.
+export const FORAGE_SPOTS = [
+  { id: 'berry_0',    item: 'berry',    x: -4.25, z:  6.50, rot: 0.4, scale: 1.0 },
+  { id: 'berry_1',    item: 'berry',    x:  0.75, z:  6.75, rot: 2.1, scale: 1.0 },
+  { id: 'berry_2',    item: 'berry',    x:  3.25, z: -3.25, rot: 4.0, scale: 0.95 },
+  { id: 'clover_0',   item: 'clover',   x: -5.75, z:  0.25, rot: 1.1, scale: 1.0 },
+  { id: 'clover_1',   item: 'clover',   x:  1.25, z:  3.25, rot: 2.7, scale: 1.0 },
+  { id: 'clover_2',   item: 'clover',   x:  3.85, z:  1.20, rot: 0.2, scale: 0.95 },
+  { id: 'mushroom_0', item: 'mushroom', x: -2.00, z:  5.75, rot: 0.7, scale: 1.0 },
+  { id: 'mushroom_1', item: 'mushroom', x: -2.25, z: -4.50, rot: 2.2, scale: 1.0 },
+  { id: 'mushroom_2', item: 'mushroom', x:  2.25, z:  3.75, rot: 3.5, scale: 0.95 },
+  { id: 'mushroom_3', item: 'mushroom', x:  0.25, z: -5.25, rot: 5.0, scale: 1.0 },
+];
+
 // friends stand around the meadow; unlocked by story progress
 export const FRIEND_SPOTS = {
   hryunik: { x: 2.8,   y: GROUND_Y, z: 0.0,  rot: 0.22 },
@@ -228,6 +244,15 @@ export function validateLayout() {
   const decorBad = decor.tufts.filter(t => hitsSolid(t.x, t.z, -0.02)).length
     + decor.flowers.filter(t => hitsSolid(t.x, t.z, -0.02)).length
     + decor.mushrooms.filter(t => hitsSolid(t.x, t.z, -0.02)).length;
+  const forageBad = FORAGE_SPOTS.filter(f =>
+    Math.hypot(f.x, f.z) > WALK_R || inRug(f.x, f.z, 0.3) || hitsSolid(f.x, f.z, 0.08)
+  ).map(f => f.id);
+  const forageIds = new Set(), forageItems = new Set(['berry', 'clover', 'mushroom']);
+  let forageDup = 0;
+  for (const f of FORAGE_SPOTS) {
+    if (forageIds.has(f.id) || !forageItems.has(f.item)) forageDup++;
+    forageIds.add(f.id);
+  }
   const home = { x: HOME.x, z: HOME.z };
   if (Math.hypot(home.x, home.z) > WALK_R) outside.push('home');
   const wanderBlocked = [];
@@ -236,7 +261,7 @@ export function validateLayout() {
     if (Math.hypot(w.x, w.z) > WALK_R) wanderBlocked.push(`${w.x},${w.z}:far`);
   }
   return {
-    ok: overlaps.length === 0 && outside.length === 0 && blockedStones.length === 0 && friendBlocked.length === 0 && decorBad === 0 && wanderBlocked.length === 0,
-    overlaps, outside, blockedStones, friendBlocked, decorBad, wanderBlocked, items,
+    ok: overlaps.length === 0 && outside.length === 0 && blockedStones.length === 0 && friendBlocked.length === 0 && decorBad === 0 && wanderBlocked.length === 0 && forageBad.length === 0 && forageDup === 0,
+    overlaps, outside, blockedStones, friendBlocked, decorBad, wanderBlocked, forageBad, forageDup, items,
   };
 }
