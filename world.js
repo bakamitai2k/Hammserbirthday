@@ -697,7 +697,7 @@ function buildFriend(key){
       const btn=new THREE.Mesh(new THREE.SphereGeometry(.032,12,10),clay(0xffd166,{rough:.5})); btn.position.set(s*.07,.63,.447); g.add(btn);
     }
     const H={y:1.2,rx:.54,ry:.50,rz:.50}; ell(g,0,H.y,0,H.rx,H.ry,H.rz,fur);
-    for(const s of[-1,1]) roundEar(g,s*.36,H.y+.4,-.02,{color:dark,inner:0xffa9c2,r:.17,depth:.085,tilt:s*.5});
+    for(const s of[-1,1]) roundEar(g,s*.38,H.y+.33,-.02,{color:dark,inner:0xffa9c2,r:.17,depth:.085,tilt:s*.55});
     const F=makeFace(H);
     F.eye(-.21,.02,.118); F.eye(.21,.02,.118);
     const snout=ell(g,0,H.y-.11,H.rz*.93,.19,.14,.12,0xffa3bb,{rough:.75});
@@ -707,6 +707,27 @@ function buildFriend(key){
     for(const s of[-1,1]){ chibiArm(g,s*.37,.64,.22,{color:fur,hand:dark,armR:.045,armLen:.09,handR:.06}); chibiFoot(g,s*.18,.075,.16,{color:0xf08fb0,rx:.12,ry:.075,rz:.15}); }
     const tail=new THREE.Mesh(new THREE.TorusGeometry(.07,.025,8,16,Math.PI*1.4),clay(dark,{rough:.9}));
     tail.position.set(0,.58,-.4); tail.rotation.y=Math.PI/2; g.add(tail);
+    // propeller beanie: red cap, butter-yellow brim, spinning two-tone propeller
+    const hat=new THREE.Group(); hat.position.set(0,H.y+.44,-.03); hat.rotation.x=-.1; g.add(hat);
+    const capMat=clay(0xff7b8e,{rough:.82}), hatTrim=clay(0xffe08a,{rough:.75});
+    const dome=new THREE.Mesh(new THREE.SphereGeometry(.31,22,14,0,Math.PI*2,0,Math.PI*.52),capMat);
+    dome.scale.set(1,.66,1); dome.castShadow=true; hat.add(dome);
+    const brim=new THREE.Mesh(new THREE.TorusGeometry(.30,.045,10,28),hatTrim);
+    brim.rotation.x=Math.PI/2; brim.scale.set(1,1,.94); brim.position.y=.008; brim.castShadow=true; hat.add(brim);
+    for(const s of[-1,1]){
+      const seam=new THREE.Mesh(new THREE.TorusGeometry(.305,.012,6,24,Math.PI),clay(0xff9db0,{rough:.8}));
+      seam.rotation.set(0,s*Math.PI/2,Math.PI/2); seam.position.y=.01; seam.scale.set(1,.66,1); hat.add(seam);
+    }
+    const mast=new THREE.Mesh(new THREE.CylinderGeometry(.016,.022,.15,8),clay(0xfff1dc,{rough:.6}));
+    mast.position.y=.23; hat.add(mast);
+    const bead=new THREE.Mesh(new THREE.SphereGeometry(.036,10,8),hatTrim); bead.position.y=.20; hat.add(bead);
+    const prop=new THREE.Group(); prop.position.y=.315; hat.add(prop);
+    for(const s of[-1,1]){
+      const blade=new THREE.Mesh(new THREE.CapsuleGeometry(.045,.21,6,10),clay(s<0?0xffe08a:0x8fd8e8,{rough:.6}));
+      blade.rotation.z=Math.PI/2; blade.scale.set(.42,1,1); blade.position.x=s*.14; blade.castShadow=true; prop.add(blade);
+    }
+    const propHub=new THREE.Mesh(new THREE.SphereGeometry(.045,10,8),capMat); prop.add(propHub);
+    g.userData.propeller=prop;
   } else if(key==='misha'){ // honey bear — warm brown, coral tee, honey pot
     const fur=0xd99a5b, dark=0xc78545, cream=0xffe3b8, cloth=0xff9a82;
     ell(g,0,.53,0,.40,.41,.39,fur);
@@ -821,6 +842,14 @@ function buildFriend(key){
     ell(g,.5,.72,.3,.065,.085,.05,0xff9db8,{rough:.6,rot:[0,0,-.5]});
     const pal=new THREE.Mesh(new THREE.CylinderGeometry(.15,.15,.025,16,1,false,0,Math.PI*1.7),clay(0xfff2de,{rough:.85})); pal.position.set(-.36,.52,.24); pal.rotation.set(Math.PI/2,0,.5); pal.castShadow=true; g.add(pal);
     [[0xff9db8,-.4,.56], [0xffe07a,-.33,.58], [0xa8e2cf,-.37,.49]].forEach(([c,x,y])=>{ ell(g,x,y,.28,.035,.035,.03,c,{rough:.6,cast:false}); });
+  }
+  // Хрюник — маленький поросёнок, заметно меньше остальных друзей
+  if(key==='hryunik'){
+    const inner=new THREE.Group();
+    while(g.children.length) inner.add(g.children[0]);
+    inner.scale.setScalar(.82);
+    g.add(inner);
+    g.userData.emoteY=1.46;
   }
   g.traverse(o=>{ if(o.isMesh && !o.material?.isMeshBasicMaterial){ o.castShadow=true; } });
   g.userData.eyes=eyes;
@@ -956,13 +985,15 @@ function friendTick(W, f, u, time, dt) {
     const lid = bt > 3.76 ? .12 : 1;
     for (const e of u.eyes) e.scale.y = lid;
   }
+  // propeller beanie spins faster when the piglet is excited
+  if (u.propeller) u.propeller.rotation.y += dt * (ai.mode === 'idle' ? 2.4 : 14);
   // floating emote bubble
   if (u.emote) {
     if (u.emoteT > 0) {
       u.emoteT -= dt;
       const k = 1 - Math.max(0, u.emoteT) / 1.7;
       u.emote.visible = true;
-      u.emote.position.set(ai.x, f.position.y + 1.72 + k * .5, ai.z);
+      u.emote.position.set(ai.x, f.position.y + (u.emoteY || 1.72) + k * .5, ai.z);
       u.emote.scale.setScalar(.34 + Math.sin(Math.min(1, k * 2.5) * Math.PI * .5) * .07);
       u.emote.material.opacity = Math.min(1, Math.max(0, u.emoteT) * 2.2);
     } else if (u.emote.visible) { u.emote.visible = false; u.emote.material.opacity = 0; }
@@ -971,28 +1002,40 @@ function friendTick(W, f, u, time, dt) {
 
 function buildWheel(){
   const g=new THREE.Group();
-  // stand
-  const legMat=M(PAL.woodDark,{rough:.85});
+  const wood=M(PAL.wood,{rough:.8}), woodD=M(PAL.woodDark,{rough:.85}), milk=M(PAL.milk,{rough:.8}), pink=M(PAL.pink,{rough:.65}), gold=M(0xffd166,{rough:.45});
+  // sturdy rounded wooden base resting on the grass
+  const base=shadow(new THREE.Mesh(new THREE.BoxGeometry(.94,.08,.84),woodD));
+  base.position.y=.04; g.add(base);
+  // two A-frame supports (front and back of the wheel) holding the axle
   for(const s of[-1,1]){
-    const leg=shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.06,1.05,6,10),legMat));
-    leg.position.set(s*.5,.66,0); leg.rotation.z=s*.32; g.add(leg);
+    for(const sx of[-1,1]){
+      const leg=shadow(new THREE.Mesh(new THREE.CapsuleGeometry(.048,.52,6,10),wood));
+      leg.position.set(sx*.17,.35,s*.31); leg.rotation.z=sx*.5; g.add(leg);
+    }
+    const tie=new THREE.Mesh(new THREE.BoxGeometry(.36,.055,.06),woodD); tie.position.set(0,.27,s*.31); g.add(tie);
+    const cap=new THREE.Mesh(new THREE.SphereGeometry(.072,12,10),gold); cap.position.set(0,.62,s*.38); cap.castShadow=true; g.add(cap);
   }
-  // wheel: torus + spokes + rungs
-  const wheel=new THREE.Group();
-  const rim=shadow(new THREE.Mesh(new THREE.TorusGeometry(.62,.07,12,40),M(PAL.pink,{rough:.7})));
-  wheel.add(rim);
-  const hub=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,.34,14),M(PAL.wood,{rough:.8}));
-  hub.rotation.x=Math.PI/2; wheel.add(hub);
-  for(let i=0;i<8;i++){
-    const sp=new THREE.Mesh(new THREE.CylinderGeometry(.022,.022,.6,6),M(PAL.milk,{rough:.8}));
-    sp.rotation.z=i/8*Math.PI*2; wheel.add(sp);
+  // axle through the hub
+  const axle=new THREE.Mesh(new THREE.CylinderGeometry(.032,.032,.82,10),woodD);
+  axle.rotation.x=Math.PI/2; axle.position.y=.62; g.add(axle);
+  // spinning wheel: chunky pink rim, inner track, wooden rungs, spokes and hub
+  const wheel=new THREE.Group(); wheel.position.y=.62; g.add(wheel);
+  const R=.46;
+  const rim=shadow(new THREE.Mesh(new THREE.TorusGeometry(R,.06,12,44),pink)); wheel.add(rim);
+  const track=new THREE.Mesh(new THREE.TorusGeometry(R-.085,.022,8,40),milk); wheel.add(track);
+  const N=16;
+  for(let i=0;i<N;i++){
+    const a=i/N*Math.PI*2;
+    const rung=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,.32,8),milk));
+    rung.rotation.x=Math.PI/2; rung.position.set(Math.cos(a)*(R-.04),Math.sin(a)*(R-.04),0); wheel.add(rung);
   }
-  for(let i=0;i<12;i++){
-    const a=i/12*Math.PI*2;
-    const rung=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,.3,8),M(PAL.wood,{rough:.9}));
-    rung.rotation.x=Math.PI/2; rung.position.set(Math.cos(a)*.56,Math.sin(a)*.56,0); wheel.add(rung);
+  for(let i=0;i<6;i++){
+    const a=i/6*Math.PI*2;
+    const sp=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.02,.02,R-.07,6),wood));
+    sp.position.set(Math.cos(a)*(R-.07)/2,Math.sin(a)*(R-.07)/2,0); sp.rotation.z=a+Math.PI/2; wheel.add(sp);
   }
-  wheel.position.y=1.05; g.add(wheel);
+  const hub=new THREE.Mesh(new THREE.CylinderGeometry(.085,.085,.36,14),gold); hub.rotation.x=Math.PI/2; hub.castShadow=true; wheel.add(hub);
+  const hubCap=new THREE.Mesh(new THREE.SphereGeometry(.065,12,10),pink); hubCap.position.z=.19; wheel.add(hubCap);
   g.userData.wheel=wheel;
   return g;
 }
@@ -1103,17 +1146,24 @@ function buildBalloon(color){
 
 function buildLantern(){
   const g=new THREE.Group();
-  const pole=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.04,.05,1.15,8),M(PAL.woodDark,{rough:.9})));
-  pole.position.y=.57; g.add(pole);
-  const arm=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,.4,6),M(PAL.woodDark,{rough:.9}));
-  arm.rotation.z=Math.PI/2; arm.position.set(.18,1.12,0); g.add(arm);
+  // small stone foot, chunky wooden post and a wider, cuter hanging lamp
+  const foot=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.11,.14,.09,12),M(0xd9cfc2,{rough:.95})));
+  foot.position.y=.045; g.add(foot);
+  const pole=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.042,.055,.78,10),M(PAL.woodDark,{rough:.9})));
+  pole.position.y=.48; g.add(pole);
+  const arm=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,.34,8),M(PAL.woodDark,{rough:.9}));
+  arm.rotation.z=Math.PI/2; arm.position.set(.15,.88,0); g.add(arm);
+  const finial=new THREE.Mesh(new THREE.SphereGeometry(.058,10,8),M(PAL.wood,{rough:.8}));
+  finial.position.y=.9; g.add(finial);
+  const hook=new THREE.Mesh(new THREE.CylinderGeometry(.012,.012,.07,6),M(PAL.woodDark,{rough:.9}));
+  hook.position.set(.3,.845,0); g.add(hook);
   const lampG=new THREE.Group();
-  const shade=new THREE.Mesh(new THREE.ConeGeometry(.14,.14,12),M(PAL.pinkDeep,{rough:.8}));shade.position.y=.1;lampG.add(shade);
-  const bulb=new THREE.Mesh(new THREE.SphereGeometry(.09,12,10),new THREE.MeshBasicMaterial({color:0xffe9a8}));
-  lampG.add(bulb);
-  const halo=makeGlow(0xffd88a,1.0,.14); lampG.add(halo);
-  const light=new THREE.PointLight(0xffd98a,.7,2.6);light.position.y=0;lampG.add(light);
-  lampG.position.set(.36,.98,0); g.add(lampG);
+  const shade=new THREE.Mesh(new THREE.ConeGeometry(.2,.17,16),M(PAL.pinkDeep,{rough:.8})); shade.position.y=.085; shade.castShadow=true; lampG.add(shade);
+  const rim=new THREE.Mesh(new THREE.TorusGeometry(.185,.022,8,20),M(PAL.milk,{rough:.7})); rim.rotation.x=Math.PI/2; rim.position.y=.012; lampG.add(rim);
+  const bulb=new THREE.Mesh(new THREE.SphereGeometry(.105,14,12),new THREE.MeshBasicMaterial({color:0xffe9a8})); bulb.position.y=-.01; lampG.add(bulb);
+  const halo=makeGlow(0xffd88a,1.1,.14); halo.position.y=-.01; lampG.add(halo);
+  const light=new THREE.PointLight(0xffd98a,.7,2.6); light.position.y=0; lampG.add(light);
+  lampG.position.set(.3,.78,0); g.add(lampG);
   g.userData={lamp:lampG,light,halo,ph:Math.random()*6.28};
   return g;
 }
@@ -1123,8 +1173,12 @@ function buildStringLights(){
   // soft garlands over the party table
   const anchors=[[TABLE.x-1.75,2.15,TABLE.z+.55],[TABLE.x,1.75,TABLE.z-.85],[TABLE.x+1.75,2.15,TABLE.z+.55]];
   // wooden posts holding the garland above the birthday table
-  for(const[x,z]of[[TABLE.x-1.75,TABLE.z+.55],[TABLE.x+1.75,TABLE.z+.55]]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,2.35,8),M(0xb97f4a,{rough:.9}));
-    pole.position.set(x,GROUND_Y+1.17,z);pole.castShadow=true;g.add(pole);}
+  for(const[x,z]of[[TABLE.x-1.75,TABLE.z+.55],[TABLE.x+1.75,TABLE.z+.55]]){
+    const pole=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.045,.058,1.8,8),M(0xb97f4a,{rough:.9})));
+    pole.position.set(x,GROUND_Y+.9,z);pole.castShadow=true;g.add(pole);
+    const cap=new THREE.Mesh(new THREE.SphereGeometry(.075,12,10),M(PAL.yellow,{rough:.6}));
+    cap.position.set(x,GROUND_Y+1.84,z);g.add(cap);
+  }
   for(let s=0;s<2;s++){
     const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(...anchors[s]),
       new THREE.Vector3((anchors[s][0]+anchors[s+1][0])/2,1.62,(anchors[s][2]+anchors[s+1][2])/2),
@@ -1423,23 +1477,46 @@ export function setPlotVisual(plotObj, cropId, stage) {
 // ---------- mailbox ----------
 export function buildMailbox() {
   const g = new THREE.Group();
-  const post = shadow(new THREE.Mesh(new THREE.CylinderGeometry(.05, .065, .78, 10), M(PAL.woodDark, { rough: .9 })));
-  post.position.y = .39; g.add(post);
-  const boxG = new THREE.Group(); boxG.position.y = .88; g.add(boxG);
-  const body = shadow(new THREE.Mesh(new THREE.CylinderGeometry(.17, .17, .46, 16, 1, false, 0, Math.PI), M(0xff7ba1, { rough: .6 })));
-  body.rotation.z = Math.PI / 2; body.rotation.y = Math.PI / 2; body.position.y = .1; boxG.add(body);
-  const sideL = new THREE.Mesh(new THREE.CircleGeometry(.17, 16, 0, Math.PI), M(0xff9db8, { rough: .7 }));
-  sideL.rotation.y = -Math.PI / 2; sideL.position.set(-.23, .1, 0); sideL.rotation.z = -Math.PI / 2; boxG.add(sideL);
-  const base = new THREE.Mesh(new THREE.BoxGeometry(.46, .05, .34), M(PAL.milk, { rough: .8 }));
-  base.position.y = .0; boxG.add(base);
-  const slot = new THREE.Mesh(new THREE.BoxGeometry(.3, .025, .03), M(0x7a4758, { rough: .8 }));
-  slot.position.set(0, .1, .17); boxG.add(slot);
-  // flag
-  const flagPivot = new THREE.Group(); flagPivot.position.set(.24, .12, .02);
-  const fp = new THREE.Mesh(new THREE.CylinderGeometry(.013, .013, .3, 6), M(0xffe9a8, { rough: .5 }));
-  fp.position.y = .1; flagPivot.add(fp);
-  const fl = new THREE.Mesh(new THREE.BoxGeometry(.13, .09, .022), M(0xffd166, { rough: .5 }));
-  fl.position.set(.065, .2, 0); flagPivot.add(fl);
+  const woodMat = M(PAL.woodDark, { rough: .9 });
+  // post goes all the way up into the base of the box (no floating gap)
+  const post = shadow(new THREE.Mesh(new THREE.CylinderGeometry(.055, .075, .84, 10), woodMat));
+  post.position.y = .42; g.add(post);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, .05, 12), M(PAL.wood, { rough: .85 }));
+  collar.position.y = .80; g.add(collar);
+  const boxG = new THREE.Group(); boxG.position.y = .82; g.add(boxG);
+  const pink = M(0xff7ba1, { rough: .6 }), pinkL = M(0xff9db8, { rough: .7 });
+  // base plate sits right on the post collar
+  const base = shadow(new THREE.Mesh(new THREE.BoxGeometry(.52, .045, .38), M(PAL.milk, { rough: .8 })));
+  base.position.y = .022; boxG.add(base);
+  // classic rounded-top mailbox body (extruded arch profile along X, closed ends)
+  const W2 = .16, Hh = .17;
+  const profile = new THREE.Shape();
+  profile.moveTo(-W2, 0); profile.lineTo(W2, 0); profile.lineTo(W2, Hh);
+  profile.absarc(0, Hh, W2, 0, Math.PI, false);
+  profile.lineTo(-W2, 0);
+  const bodyGeo = new THREE.ExtrudeGeometry(profile, { depth: .46, bevelEnabled: true, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 14 });
+  bodyGeo.translate(0, 0, -.23);
+  bodyGeo.rotateY(Math.PI / 2);
+  const body = shadow(new THREE.Mesh(bodyGeo, pink));
+  body.position.y = .045; boxG.add(body);
+  // lighter pink end plates
+  for (const s of [-1, 1]) {
+    const plate = new THREE.Mesh(new THREE.ShapeGeometry(profile, 14), pinkL);
+    plate.position.set(s * .246, .045, 0); plate.rotation.y = s * Math.PI / 2;
+    boxG.add(plate);
+  }
+  // dark letter slot on the flat front face
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(.25, .028, .02), M(0x7a4758, { rough: .8 }));
+  slot.position.set(0, .17, .174); boxG.add(slot);
+  // little white envelope peeking out of the slot
+  const env = new THREE.Mesh(new THREE.BoxGeometry(.13, .07, .012), M(0xfffaf2, { rough: .8 }));
+  env.position.set(0, .18, .186); env.rotation.x = -.28; boxG.add(env);
+  // flag mounted on the side of the box
+  const flagPivot = new THREE.Group(); flagPivot.position.set(.265, .06, .02);
+  const fp = new THREE.Mesh(new THREE.CylinderGeometry(.014, .014, .38, 6), M(0xffe9a8, { rough: .5 }));
+  fp.position.y = .19; fp.castShadow = true; flagPivot.add(fp);
+  const fl = new THREE.Mesh(new THREE.BoxGeometry(.14, .095, .025), M(0xffd166, { rough: .5 }));
+  fl.position.set(.072, .31, 0); fl.castShadow = true; flagPivot.add(fl);
   boxG.add(flagPivot);
   // floating letter hint
   const tex = (() => {
@@ -1448,7 +1525,7 @@ export function buildMailbox() {
     return new THREE.CanvasTexture(c);
   })();
   const hint = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
-  hint.position.set(0, 1.3, 0); hint.scale.setScalar(.36); g.add(hint);
+  hint.position.set(0, 1.32, 0); hint.scale.setScalar(.36); g.add(hint);
   const groundBlob = makeBlobShadow(.95, .8, .32); groundBlob.position.set(0, .012, 0); g.add(groundBlob);
   g.userData = { flagPivot, hint, ph: 0, hasLetter: false };
   return g;
@@ -1550,37 +1627,48 @@ function buildPond(){
   // sandy/stone shore rim
   const rim=new THREE.Mesh(new THREE.CircleGeometry(1.27,36),M(0xdcc9ae,{rough:1}));
   rim.rotation.x=-Math.PI/2; rim.scale.set(1.14,.84,1); rim.position.y=.008; rim.receiveShadow=true; g.add(rim);
-  // gentle animated water shader
+  // gentle animated pastel water shader (soft rolling waves, no grid/dot pattern)
   const waterMat=new THREE.ShaderMaterial({
     transparent:true, depthWrite:false,
     uniforms:{uTime:{value:0},uA:{value:new THREE.Color(0xa9e7f4)},uB:{value:new THREE.Color(0x82d1ee)},uHi:{value:new THREE.Color(0xffffff)}},
-    vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader:`varying vec2 vUv; uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform vec3 uHi;
-      void main(){ vec2 p=vUv*2.-1.; float r=length(p);
-        float w=sin(p.x*8.5+uTime*1.25+sin(p.y*5.+uTime*.7))*.5+.5;
-        float w2=sin((p.x*.8+p.y)*12.-uTime*1.05)*.5+.5;
-        vec3 col=mix(uA,uB,clamp(w*.55+w2*.45,0.,1.));
-        float shore=smoothstep(.72,.98,r);
-        col=mix(col, vec3(.96,.99,1.), shore*.42);
-        float sp=smoothstep(.93,.995,sin(p.x*19.+uTime*2.)*sin(p.y*15.-uTime*1.5)*.5+.5);
-        col+=uHi*sp*.22*(1.-shore);
-        gl_FragColor=vec4(col, smoothstep(1.0,.93,r));
+    vertexShader:'varying vec2 vP; void main(){ vP=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader:`varying vec2 vP; uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform vec3 uHi;
+      void main(){ float r=length(vP)/1.07; float t=uTime;
+        float w=sin(vP.x*2.9+t*.85+sin(vP.y*2.3+t*.55)*1.15)*.55
+               +sin(vP.y*3.6-t*.65+sin(vP.x*2.7-t*.45)*1.05)*.45;
+        vec3 col=mix(uA,uB,smoothstep(-.85,.85,w)*.62+.1);
+        // wide, very soft sheen streaks drifting across the surface
+        float sheen=sin(vP.x*4.2+vP.y*2.1+t*1.0)+sin(vP.y*4.7-vP.x*1.9-t*.8);
+        float gl=pow(max(0.,sheen*.5),6.0);
+        col+=uHi*gl*.22*(1.-smoothstep(.65,.95,r));
+        // gentle concentric ripple from the middle
+        float ring=sin(r*9.-t*1.2)*.5+.5;
+        col=mix(col,uHi,ring*ring*.045);
+        // pale shoreline foam
+        float shore=smoothstep(.78,1.0,r);
+        col=mix(col,vec3(.96,.99,1.),shore*.5);
+        gl_FragColor=vec4(col, smoothstep(1.0,.94,r));
       }`
   });
-  const water=new THREE.Mesh(new THREE.CircleGeometry(1.07,40),waterMat);
+  const water=new THREE.Mesh(new THREE.CircleGeometry(1.07,48),waterMat);
   water.rotation.x=-Math.PI/2; water.scale.set(1.14,.84,1); water.position.y=.022; water.renderOrder=1; g.add(water);
-  // lily pads + little lotus
+  // lily pads (flat notched discs) + little lotus
   const padMat=M(0x86cf86,{rough:.8}), padDark=M(0x6cbb73,{rough:.8});
-  for(const [px,pz,s,mat] of [[-.32,-.12,.17,padMat],[.28,.2,.13,padDark],[.05,-.34,.1,padMat]]){
-    const pad=shadow(new THREE.Mesh(new THREE.CylinderGeometry(1,1,.022,18,1,false,0,Math.PI*1.86),mat));
-    pad.scale.set(s,s*.92,1); pad.position.set(px,.05,pz); pad.rotation.y=px*3; g.add(pad);
+  const padShape=new THREE.Shape();
+  const notch=.62, a0=notch/2, a1=Math.PI*2-notch/2;
+  padShape.moveTo(0,0); padShape.absarc(0,0,1,a0,a1,false); padShape.lineTo(0,0);
+  const padGeo=new THREE.ExtrudeGeometry(padShape,{depth:.022,bevelEnabled:false,curveSegments:22});
+  padGeo.rotateX(-Math.PI/2);
+  for(const [px,pz,r,rot,mat] of [[.32,.58,.16,.5,padMat],[.68,.30,.10,2.3,padDark],[-.05,.72,.085,4.1,padMat],[-.25,-.6,.12,1.2,padDark]]){
+    const pad=shadow(new THREE.Mesh(padGeo,mat));
+    pad.scale.set(r,1,r); pad.position.set(px,.04,pz); pad.rotation.y=rot; g.add(pad);
   }
-  const lotus=new THREE.Group(); lotus.position.set(-.32,.075,-.12); g.add(lotus);
+  const lotus=new THREE.Group(); lotus.position.set(.32,.07,.58); lotus.scale.setScalar(1.15); g.add(lotus);
   for(let i=0;i<6;i++){
-    const a=i/6*Math.PI*2, p=new THREE.Mesh(new THREE.SphereGeometry(.045,8,6),M(0xffc3d6,{rough:.7}));
-    p.scale.set(.7,.6,1.3); p.position.set(Math.cos(a)*.055,.02,Math.sin(a)*.055); p.rotation.y=-a+Math.PI/2; lotus.add(p);
+    const a=i/6*Math.PI*2, p=new THREE.Mesh(new THREE.SphereGeometry(.05,8,6),M(0xffc3d6,{rough:.7}));
+    p.scale.set(.72,.55,1.3); p.position.set(Math.cos(a)*.062,.025,Math.sin(a)*.062); p.rotation.y=-a+Math.PI/2; lotus.add(p);
   }
-  const lotusC=new THREE.Mesh(new THREE.SphereGeometry(.028,8,6),M(0xffe08a,{rough:.6})); lotusC.position.y=.038; lotus.add(lotusC);
+  const lotusC=new THREE.Mesh(new THREE.SphereGeometry(.032,8,6),M(0xffe08a,{rough:.6})); lotusC.position.y=.045; lotus.add(lotusC);
   // pastel pebbles around the shore
   const rockMat=M(0xd2c8e2,{rough:.9}), rockMat2=M(0xe9d9cc,{rough:.9});
   for(let i=0;i<10;i++){
