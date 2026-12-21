@@ -25,8 +25,8 @@ import {
   MIN_PER_SEC, DAY_START, EVENING_MIN as EVENING, isSleepTime, START_MIN,
 } from './clock.js';
 import {
-  HOME as LAYOUT_HOME, BED_SPOT as LAYOUT_BED, TABLE as LAYOUT_TABLE, CAKE_Y, GARDEN as LAYOUT_GARDEN,
-  groundHeightAt, WANDER_SPOTS, FORAGE_SPOTS,
+  HOME as LAYOUT_HOME, HOUSE as LAYOUT_HOUSE, TABLE as LAYOUT_TABLE, CAKE_Y, GARDEN as LAYOUT_GARDEN,
+  groundHeightAt, WANDER_SPOTS, FORAGE_SPOTS, GROUND_Y,
 } from './layout.js';
 import {
   CHAPTERS, FRIENDS, chapterForDay, isStoryDay, sceneFor, sceneKey, chapterQuest,
@@ -95,7 +95,13 @@ const G = {
   lastStepDay: 0, pendingRealBday: false, showAllFriends: false,
 };
 const HOME = new THREE.Vector3(LAYOUT_HOME.x, LAYOUT_HOME.y, LAYOUT_HOME.z);
-const BEDSPOT = new THREE.Vector3(LAYOUT_BED.x, LAYOUT_BED.y, LAYOUT_BED.z);
+// world-space spot just in front of the cottage door (house is scaled 1.12 and rotated LAYOUT_HOUSE.rot)
+const HOMEDOOR = (() => {
+  const s = 1.12, rot = LAYOUT_HOUSE.rot, lx = -.33 * s, lz = 1.06 * s;
+  const x = LAYOUT_HOUSE.x + lx * Math.cos(rot) + lz * Math.sin(rot);
+  const z = LAYOUT_HOUSE.z - lx * Math.sin(rot) + lz * Math.cos(rot);
+  return new THREE.Vector3(x, GROUND_Y, z);
+})();
 const TABLE = new THREE.Vector3(LAYOUT_TABLE.x, LAYOUT_TABLE.y, LAYOUT_TABLE.z);
 const houseGround = (x, z) => groundHeightAt(x, z);
 const cakeTop = () => new THREE.Vector3(TABLE.x, CAKE_Y + 1.25, TABLE.z);
@@ -1778,25 +1784,76 @@ const _skyC1 = new THREE.Color(), _skyC2 = new THREE.Color(), _skyWhite = new TH
 let nightLightsOn = false, vignetteLast = -1;
 const NIGHT_FALL_HOUR = 20.5; // the 20:00 story scene plays in sunset light; twilight falls at 20:30
 
+// ---------- house sleep: the hamster goes inside the cottage at night and comes out in the morning ----------
+let sleepToken = 0, hammyInside = false;
+function enterHouseNow() {
+  hammyInside = true;
+  hammy.root.position.copy(HOMEDOOR);
+  hammy.root.visible = false;
+  hammyBlob.visible = false;
+  hammy.setSad(false); hammy.setAction('idle', 0);
+}
+function wakeAtHome() {
+  sleepToken++;
+  hammyInside = false;
+  hammy.root.visible = true; hammyBlob.visible = true;
+  hammy.root.position.copy(HOME); hammy.root.rotation.y = .4;
+  hammy.setSad(false); hammy.setAction('idle', 0);
+}
+function sleepInsideHouse(fast = false) {
+  if (hammyInside) return Promise.resolve();
+  const token = ++sleepToken;
+  const start = hammy.root.position.clone();
+  const dist = Math.hypot(HOMEDOOR.x - start.x, HOMEDOOR.z - start.z);
+  if (fast || dist < .12) { enterHouseNow(); return Promise.resolve(); }
+  const dur = clamp(dist / 3.4, .35, .95);
+  const yaw = Math.atan2(HOMEDOOR.x - start.x, HOMEDOOR.z - start.z);
+  const yaw0 = hammy.root.rotation.y;
+  let dy = yaw - yaw0; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+  hammy.setSad(false); hammy.setAction('walk', dur, 'idle');
+  return tween(dur, t => {
+    if (token !== sleepToken) return;
+    hammy.root.position.lerpVectors(start, HOMEDOOR, ease(t));
+    hammy.root.rotation.y = yaw0 + dy * Math.min(1, t / .35);
+  }).then(() => { if (token === sleepToken) enterHouseNow(); });
+}
+function leaveHouse(fast = false) {
+  const token = ++sleepToken;
+  hammyInside = false;
+  hammy.root.visible = true; hammyBlob.visible = true;
+  hammy.setSad(false);
+  if (fast) { hammy.root.position.copy(HOME); hammy.root.rotation.y = .4; hammy.setAction('idle', 0); return Promise.resolve(); }
+  const start = HOMEDOOR.clone();
+  hammy.root.position.copy(start);
+  hammy.root.rotation.y = Math.atan2(HOME.x - start.x, HOME.z - start.z);
+  const dist = start.distanceTo(HOME);
+  const dur = clamp(dist / 3.0, .5, 1.0);
+  hammy.setAction('walk', dur, 'idle');
+  return tween(dur, t => {
+    if (token !== sleepToken) return;
+    hammy.root.position.lerpVectors(start, HOME, ease(t));
+  }).then(() => {
+    if (token !== sleepToken) return;
+    hammy.root.position.copy(HOME); hammy.root.rotation.y = .4; hammy.setAction('idle', 0);
+  });
+}
 function enterNight(silent = false) {
   const s = G.state; if (!s) return;
   if (!s.flags.sawNight) { s.flags.sawNight = true; checkAch(); }
-  if (!silent) { toast('🌙 Вечереет… Хомячок устраивается спать в кроватке 💤', 2800); say(sleepLine(Math.random), 2600); }
-  hammy.root.position.copy(BEDSPOT); hammy.root.rotation.y = 1.9;
-  hammy.setSad(false); hammy.setAction('sleepy', 0);
+  if (!silent) { toast('🌙 Вечереет… Хомячок идёт спать в домик 💤', 2800); say(sleepLine(Math.random), 2600); }
+  sleepInsideHouse();
   saveNow();
   syncHUD();
 }
 function enterMorning(silent = false) {
-  if (!silent) { toast('☀️ Доброе утро! Хомячок проснулся! 🐹', 3000); say(wakeLine(Math.random), 2600); }
-  hammy.root.position.copy(HOME); hammy.root.rotation.y = .4;
-  hammy.setSad(false); hammy.setAction('idle', 0);
+  if (!silent) { toast('☀️ Доброе утро! Хомячок вышел из домика! 🐹', 3000); say(wakeLine(Math.random), 2600); }
+  leaveHouse();
   syncHUD();
 }
 function enterFree() {
   G.phase = 'free'; G.busy = false; G.actionLock = 0;
   syncWorld();
-  if (G.night) enterNight(true); else { hammy.root.position.copy(HOME); hammy.setAction('idle', 0); }
+  if (G.night) enterNight(true); else wakeAtHome();
   syncHUD();
 }
 
@@ -2242,26 +2299,25 @@ async function doSleep(forced = false) {
   sleeping = true;
   closeAllModals(); hideBubble();
   G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 6e5;
-  // tuck the hamster into bed
+  // the hamster heads into the cottage to sleep inside
   if (!s.flags.sawNight) { s.flags.sawNight = true; checkAch(); }
-  hammy.root.position.copy(BEDSPOT); hammy.root.rotation.y = 1.9;
-  hammy.setSad(false); hammy.setAction('sleepy', 0);
-  toast(forced ? '💤 Хэмми засыпает…' : '💤 Спокойной ночи…', 1800);
+  toast(forced ? '💤 Хэмми идёт спать в домик…' : '💤 Спокойной ночи…', 1800);
   audio.pop();
-  await wait(forced ? 700 : 900);
+  if (!hammyInside) await sleepInsideHouse(false);
+  await wait(forced ? 450 : 650);
   sleepClock(s.clock);
   s.counters.sleeps = (s.counters.sleeps || 0) + 1;
   G.dayT = s.clock.mins / 60;
   // leaving night state silently (updateDayNight will not re-enter morning twice)
   G.night = false; nightLightsOn = false; document.body.classList.remove('night');
   handleNewDay();
-  // morning!
+  // morning: the hamster comes out of the cottage
   G.storyBusy = false; G.busy = false; G.actionLock = 0;
-  hammy.root.position.copy(HOME); hammy.root.rotation.y = .4; hammy.setSad(false); hammy.setAction('idle', 0);
   updateDayNight(0);
   audio.bell();
   toast(`☀️ Доброе утро! День ${s.clock.day} · ${formatDateRu(G.date)}`, 2800);
   say(wakeLine(Math.random), 2400);
+  await leaveHouse(false);
   if (G.visitInfo && G.visitInfo.rainWatered > 0) setTimeout(() => say(rainWaterLine(G.visitInfo.rainWatered), 3000), 2600);
   syncHUD(); syncWorld();
   sleeping = false;

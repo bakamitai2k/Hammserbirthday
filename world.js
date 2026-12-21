@@ -1,9 +1,9 @@
 // ============ Cozy diorama world (three.js) ============
-// Miniature island: house, bed, wheel, table+cake, plants, lanterns, rug, gifts, balloons.
+// Miniature island: house, campfire, wheel, table+cake, plants, lanterns, rug, gifts, balloons.
 
 import * as THREE from 'three';
 import {
-  ISLAND_R, GROUND_Y, RUG_Y, RUG, HOUSE, TABLE, CAKE_Y, WHEEL, BED, MAILBOX, GIFTS, GARDEN, POND,
+  ISLAND_R, GROUND_Y, RUG_Y, RUG, HOUSE, TABLE, CAKE_Y, WHEEL, CAMPFIRE, CAMPFIRE_SEATS, MAILBOX, GIFTS, GARDEN, POND,
   TREES, LANTERNS, DECOR_LANTERNS, DECOR_FLOWERBEDS, FRIEND_SPOTS, PATH_CURVES, WALK_R,
   FORAGE_SPOTS, hitsSolid, pathStones, generateDecor,
 } from './layout.js';
@@ -195,7 +195,7 @@ function quadPt(p0, p1, p2, t) {
   const u = 1 - t;
   return [u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]];
 }
-const PATH_EXTENDS = { house: [-3.4, -2.62], garden: [-2.7, 2.36], table: [1.25, -2.2], wheel: [4.72, 1.92], bed: [-5.0, 1.95] };
+const PATH_EXTENDS = { house: [-3.4, -2.62], garden: [-2.7, 2.36], table: [1.25, -2.2], wheel: [4.72, 1.92], campfire: [-4.5, 1.97] };
 function ribbonGeo(pts, width, yOff) {
   const pos = [], uv = [], idx = []; let len = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -362,9 +362,9 @@ function buildHouse(){
     const block = shadow(new THREE.Mesh(new THREE.BoxGeometry(.36, .26, .36), i % 2 ? M(0xddc6ae, { rough: .95 }) : stoneMat));
     block.position.set(.56, 1.82 + i * .27, -.36); g.add(block);
   }
-  const cap = shadow(new THREE.Mesh(new THREE.BoxGeometry(.46, .09, .46), M(0xcbb49d, { rough: .9 }))); cap.position.set(.56, 2.64, -.36); g.add(cap);
-  const flue = new THREE.Mesh(new THREE.BoxGeometry(.2, .05, .2), M(0x5b4236, { rough: 1 })); flue.position.set(.56, 2.69, -.36); g.add(flue);
-  g.userData.chimneyLocal = new THREE.Vector3(.56, 2.72, -.36);
+  const cap = shadow(new THREE.Mesh(new THREE.BoxGeometry(.46, .09, .46), M(0xcbb49d, { rough: .9 }))); cap.position.set(.56, 2.535, -.36); g.add(cap);
+  const flue = new THREE.Mesh(new THREE.BoxGeometry(.2, .05, .2), M(0x5b4236, { rough: 1 })); flue.position.set(.56, 2.59, -.36); g.add(flue);
+  g.userData.chimneyLocal = new THREE.Vector3(.56, 2.60, -.36);
 
   // round attic window in the front gable
   const attic = new THREE.Mesh(new THREE.CylinderGeometry(.235, .235, .08, 24), glassMat);
@@ -913,15 +913,20 @@ function chooseFriendAction(W, f, u) {
     ai.mode = 'idle'; ai.timer = 1.6 + Math.random() * 2.6;
   }
 }
-function initFriendAI(scene, f, spot, name) {
+function initFriendAI(scene, f, spot, name, seat = null) {
   const u = f.userData;
   u.ph = name.length * 1.7;
+  u.seat = seat ? {
+    x: seat.x, z: seat.z,
+    heading: Math.atan2(CAMPFIRE.x - seat.x, CAMPFIRE.z - seat.z),
+  } : null;
   u.ai = {
     homeX: spot.x, homeZ: spot.z, x: spot.x, z: spot.z,
     heading: spot.rot, targetHeading: spot.rot,
     mode: 'idle', timer: .6 + Math.random() * 2.2,
     tx: spot.x, tz: spot.z, walkPhase: Math.random() * 6.28,
     speed: .42 + Math.random() * .26, actionT: 0, actionDur: 1,
+    nightMode: false, travelKind: null,
   };
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emoteTex('♥'), transparent: true, depthWrite: false, opacity: 0, fog: false }));
   sp.scale.setScalar(.001); sp.visible = false; sp.renderOrder = 3; scene.add(sp);
@@ -931,12 +936,56 @@ function initFriendAI(scene, f, spot, name) {
 function friendTick(W, f, u, time, dt) {
   const ai = u.ai;
   ai.timer -= dt;
+  // at nightfall the friends gather around the campfire; in the morning they head home
+  const night = (W._night || 0) > .35;
+  const campTime = night && !W._party;
+  if (ai.nightMode !== night) {
+    ai.nightMode = night;
+    if (night && u.seat) {
+      ai.mode = 'travel'; ai.travelKind = 'camp'; ai.tx = u.seat.x; ai.tz = u.seat.z; ai.timer = 30; ai.actionT = 0;
+    } else if (!night && u.seat && (ai.mode === 'sit' || (ai.mode === 'travel' && ai.travelKind === 'camp'))) {
+      ai.mode = 'travel'; ai.travelKind = 'home'; ai.tx = ai.homeX; ai.tz = ai.homeZ; ai.timer = 30; ai.actionT = 0;
+    }
+  }
+  if (campTime && u.seat && ['idle', 'walk', 'hop', 'wave'].includes(ai.mode)) {
+    ai.mode = 'travel'; ai.travelKind = 'camp'; ai.tx = u.seat.x; ai.tz = u.seat.z; ai.timer = 30; ai.actionT = 0;
+  }
   // face the hamster when partying, otherwise follow the walk direction
   if (W._party) {
     if (ai.mode !== 'dance') { ai.mode = 'dance'; ai.actionT = ai.actionDur = 1.6; }
     ai.targetHeading = Math.atan2((W.hammyPos?.x || 0) - ai.x, (W.hammyPos?.z || 0) - ai.z);
   }
-  if (ai.mode === 'idle') {
+  if (ai.mode === 'travel') {
+    const tx = ai.tx, tz = ai.tz;
+    let dx = tx - ai.x, dz = tz - ai.z; const d = Math.hypot(dx, dz);
+    const step = ai.speed * 2.6 * dt;
+    if (d <= step + .02 || ai.timer <= 0) {
+      ai.x = tx; ai.z = tz;
+      if (ai.travelKind === 'camp' && u.seat) { ai.mode = 'sit'; ai.timer = 1.5 + Math.random() * 3; }
+      else { ai.mode = 'idle'; ai.timer = .8 + Math.random() * 2; }
+    } else {
+      let nx = ai.x + dx / d * step, nz = ai.z + dz / d * step;
+      // walk around the fire instead of straight through it
+      if (Math.hypot(nx - CAMPFIRE.x, nz - CAMPFIRE.z) < .78) {
+        const curA = Math.atan2(ai.z - CAMPFIRE.z, ai.x - CAMPFIRE.x);
+        const tgtA = Math.atan2(tz - CAMPFIRE.z, tx - CAMPFIRE.x);
+        let da = ((tgtA - curA + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        const dir = da >= 0 ? 1 : -1;
+        const na = curA + dir * Math.min(Math.abs(da), (step * 1.25) / .82);
+        nx = CAMPFIRE.x + Math.cos(na) * .82; nz = CAMPFIRE.z + Math.sin(na) * .82;
+      }
+      const rr = Math.hypot(nx, nz);
+      if (rr > WALK_R - .25) { nx *= (WALK_R - .25) / rr; nz *= (WALK_R - .25) / rr; }
+      ai.x = nx; ai.z = nz; ai.walkPhase += dt * 9;
+      ai.targetHeading = Math.atan2(dx, dz);
+    }
+  } else if (ai.mode === 'sit') {
+    if (u.seat) ai.targetHeading = u.seat.heading;
+    if (ai.timer <= 0) {
+      ai.timer = 3.5 + Math.random() * 5;
+      if (Math.random() < .5) showFriendEmote(f, pickOne(['♪', '♥', '✨']));
+    }
+  } else if (ai.mode === 'idle') {
     ai.heading += Math.sin(time * .9 + u.ph) * .004;
     if (ai.timer <= 0) chooseFriendAction(W, f, u);
   } else if (ai.mode === 'walk') {
@@ -961,7 +1010,12 @@ function friendTick(W, f, u, time, dt) {
   ai.heading += dh * Math.min(1, dt * 5.5);
   // pose
   let bob = 0, rotZ = 0, spin = 0, sy = 1, sxz = 1;
-  if (ai.mode === 'walk') { bob = Math.abs(Math.sin(ai.walkPhase)) * .085; rotZ = Math.sin(ai.walkPhase) * .055; }
+  if (ai.mode === 'walk' || ai.mode === 'travel') { bob = Math.abs(Math.sin(ai.walkPhase)) * .085; rotZ = Math.sin(ai.walkPhase) * .055; }
+  else if (ai.mode === 'sit') {
+    bob = .1 + Math.sin(time * 1.4 + u.ph) * .012;
+    rotZ = Math.sin(time * .9 + u.ph) * .025;
+    sy = 1 + Math.sin(time * 2.2 + u.ph) * .012;
+  }
   else if (ai.mode === 'hop') {
     const k = Math.sin(Math.min(1, 1 - ai.actionT / ai.actionDur) * Math.PI);
     bob = k * .42; sy = 1 + k * .06; sxz = 1 - k * .03;
@@ -1040,21 +1094,64 @@ function buildWheel(){
   return g;
 }
 
-function buildBed(){
-  // base at local y = 0; mattress top = local y .5
+function buildCampfire(){
+  // cosy campsite: stone ring, glowing embers, crossed logs, dancing flames and six little log stools
   const g=new THREE.Group();
-  const bbase=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.06,.16,1.56),M(0xb79adf,{rough:.95})));
-  bbase.position.y=.08; g.add(bbase);
-  const frame=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.0,.3,1.5),M(PAL.lav,{rough:.9})));
-  frame.position.y=.22; g.add(frame);
-  const mattress=shadow(new THREE.Mesh(new THREE.BoxGeometry(.88,.16,1.38),M(PAL.milk,{rough:1})));
-  mattress.position.y=.42; g.add(mattress);
-  const blanket=new THREE.Mesh(new THREE.BoxGeometry(.9,.14,.9),M(PAL.pink,{rough:1}));
-  blanket.position.set(0,.48,-.2); g.add(blanket);
-  const pillow=shadow(new THREE.Mesh(new THREE.SphereGeometry(.22,16,12),M(PAL.yellow,{rough:1})));
-  pillow.scale.set(1.5,.5,1); pillow.position.set(0,.54,.45); g.add(pillow);
-  const hb=new THREE.Mesh(new THREE.CylinderGeometry(.3,.3,.9,14,1,false,0,Math.PI),M(PAL.lav,{rough:.9}));
-  hb.rotation.set(0,Math.PI/2,0); hb.position.set(0,.55,.78); g.add(hb);
+  const stone=M(0xb7b1ab,{rough:.95}), stoneD=M(0x938d87,{rough:.95}), stoneL=M(0xd6d0c8,{rough:.9});
+  const wood=M(0xa46f43,{rough:.9}), woodD=M(0x71482b,{rough:.95}), char=M(0x3d2c26,{rough:1});
+  const ash=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.4,.46,.055,18),M(0x5f504a,{rough:1})));
+  ash.position.y=.03; g.add(ash);
+  for(let i=0;i<10;i++){
+    const a=i/10*Math.PI*2+.2;
+    const s=shadow(new THREE.Mesh(new THREE.DodecahedronGeometry(.115+(i%3)*.012,0), i%2?stone:stoneL));
+    s.position.set(Math.cos(a)*.46,.085,Math.sin(a)*.46); s.scale.set(1.12,.78,1.02); s.rotation.y=a*1.7; g.add(s);
+  }
+  // four charred logs leaning into the fire
+  const logDefs=[[1.2,.35,-.05,.13],[1.06,-.95,.04,.15],[-1.15,.7,.06,.12],[-1.02,-.55,-.06,.14]];
+  for(const [rz,ry,px,py] of logDefs){
+    const log=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.052,.07,.62,8),char));
+    log.position.set(0,py,0); log.rotation.set(.35,ry,rz); g.add(log);
+  }
+  // warm ember pile
+  const emberMat=new THREE.MeshBasicMaterial({color:0xff8a3a});
+  const emberMat2=new THREE.MeshBasicMaterial({color:0xffc45c});
+  for(const [ex,ey,ez,er,hot] of [[0,.09,.02,.09,1],[.1,.085,-.05,.07,0],[-.09,.085,.05,.07,0],[.02,.09,.1,.06,1],[-.04,.09,-.1,.06,0]]){
+    const e=new THREE.Mesh(new THREE.SphereGeometry(er,10,8),hot?emberMat2:emberMat);
+    e.position.set(ex,ey,ez); e.scale.y=.55; g.add(e);
+  }
+  // layered flames: outer orange, middle gold, cream core + two little side tongues
+  const flames=[];
+  const mkFlame=(r,h,color,x,z,baseY=0)=>{
+    const f=new THREE.Mesh(new THREE.ConeGeometry(r,h,10),new THREE.MeshBasicMaterial({color}));
+    f.position.set(x,baseY+h/2,z); g.add(f); flames.push(f); return f;
+  };
+  const fOut=mkFlame(.17,.5,0xff8a3d,0,0,.08);
+  mkFlame(.105,.36,0xffc552,0,0,.09);
+  mkFlame(.062,.25,0xfff2b8,0,0,.1);
+  mkFlame(.1,.3,0xff9b46,.15,0,.06);
+  mkFlame(.085,.26,0xffa24e,-.14,.06,.06);
+  const halo=makeGlow(0xffa25a,1.35,.28); halo.position.set(0,.34,0); g.add(halo);
+  const light=new THREE.PointLight(0xffa257,1.2,4.6); light.position.set(0,.5,0); g.add(light);
+  // rising sparks (soft glow sprites)
+  const sparks=[];
+  for(let i=0;i<6;i++){
+    const sp=makeGlow(i%2?0xffd07a:0xff9d52,.16,0);
+    sp.position.set(0,.3,0); sp.userData={ph:i/6,sp:.55+i*.07}; g.add(sp); sparks.push(sp);
+  }
+  // little log stools around the fire
+  for(const seat of CAMPFIRE_SEATS){
+    const sx=seat.x-CAMPFIRE.x, sz=seat.z-CAMPFIRE.z;
+    const stump=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.17,.19,.19,12),wood));
+    stump.position.set(sx,.095,sz); g.add(stump);
+    const top=new THREE.Mesh(new THREE.CylinderGeometry(.155,.155,.025,12),M(0xe4c193,{rough:.9}));
+    top.position.set(sx,.2,sz); g.add(top);
+    // little bark rings on the cut face
+    const ring=new THREE.Mesh(new THREE.TorusGeometry(.09,.012,6,14),woodD); ring.rotation.x=Math.PI/2; ring.position.set(sx,.214,sz); g.add(ring);
+  }
+  // warm contact glow on the ground (painted disc, not a shadow)
+  const groundGlow=new THREE.Mesh(new THREE.CircleGeometry(.85,24),new THREE.MeshBasicMaterial({color:0xff9d58,transparent:true,opacity:.14,depthWrite:false}));
+  groundGlow.rotation.x=-Math.PI/2; groundGlow.position.y=.012; g.add(groundGlow);
+  g.userData={flames,forcedOuter:fOut,halo,light,sparks,groundGlow};
   return g;
 }
 
@@ -1898,8 +1995,8 @@ export function buildWorld(scene){
   }
 
   // ---- zones ----
-  W.wheel=buildWheel();W.wheel.position.set(WHEEL.x,GROUND_Y,WHEEL.z);W.wheel.rotation.y=WHEEL.rot;scene.add(W.wheel);
-  W.bed=buildBed();W.bed.position.set(BED.x,GROUND_Y,BED.z);W.bed.rotation.y=BED.rot;scene.add(W.bed);
+  W.wheel=buildWheel();W.wheel.position.set(WHEEL.x,GROUND_Y,WHEEL.z);W.wheel.rotation.y=WHEEL.rot;W.wheel.scale.setScalar(1.38);scene.add(W.wheel);
+  W.campfire=buildCampfire();W.campfire.position.set(CAMPFIRE.x,GROUND_Y,CAMPFIRE.z);scene.add(W.campfire);
   W.lights=buildStringLights();scene.add(W.lights);
   scene.add(buildFence());
 
@@ -1910,7 +2007,7 @@ export function buildWorld(scene){
   for(const t of TREES) groundBlob(t.x,t.z,2.5*treeScale(t),2.5*treeScale(t),.24);
   for(const t of EXTRA_TREES) groundBlob(t.x,t.z,2.5*treeScale(t),2.5*treeScale(t),.22);
   groundBlob(WHEEL.x,WHEEL.z,2.1,1.5,.3,WHEEL.rot);
-  groundBlob(BED.x,BED.z,2.2,2.5,.26,BED.rot);
+  groundBlob(CAMPFIRE.x,CAMPFIRE.z,2.6,2.6,.26);
   groundBlob(TABLE.x,TABLE.z,3.0,3.0,.28);
   groundBlob(GIFTS.x,GIFTS.z,1.7,1.5,.26);
   groundBlob(MAILBOX.x,MAILBOX.z,.95,.8,.3);
@@ -1966,24 +2063,29 @@ export function buildWorld(scene){
     scene.add(node); W.forageNodes.push(node);
   }
 
-  // lanterns (built-in)
+  // lanterns (built-in) — tall enough to read next to the chibi characters
   for(const p of LANTERNS){
-    const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=p.x*.7+p.z*.3; scene.add(l); W.lanterns.push(l);
+    const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=p.x*.7+p.z*.3; l.scale.setScalar(1.5); scene.add(l); W.lanterns.push(l);
   }
   // extra lanterns / flowerbeds bought in the decor panel (revealed by syncWorld)
   DECOR_LANTERNS.forEach((p,i)=>{
-    const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=i*1.3; l.visible=false; scene.add(l); W.decorLanterns.push(l);
+    const l=buildLantern(); l.position.set(p.x,GROUND_Y,p.z); l.rotation.y=i*1.3; l.scale.setScalar(1.5); l.visible=false; scene.add(l); W.decorLanterns.push(l);
   });
   DECOR_FLOWERBEDS.forEach((p,i)=>{
     const fb=buildFlowerbed(); fb.position.set(p.x,GROUND_Y,p.z); fb.rotation.y=i*.8; fb.visible=false; scene.add(fb); W.decorFlowerbeds.push(fb);
   });
 
   // meadow friends (hidden until met in the story)
+  // Assign campfire stools in home-angle order so everyone walks to the closest side of the fire.
+  const fireOrder=Object.keys(FRIEND_SPOTS).sort((a,b)=>
+    Math.atan2(FRIEND_SPOTS[a].z-CAMPFIRE.z,FRIEND_SPOTS[a].x-CAMPFIRE.x)-
+    Math.atan2(FRIEND_SPOTS[b].z-CAMPFIRE.z,FRIEND_SPOTS[b].x-CAMPFIRE.x));
   for(const [name,spot] of Object.entries(FRIEND_SPOTS)){
     const f=buildFriend(name);
     f.position.set(spot.x,spot.y,spot.z); f.rotation.y=spot.rot; f.visible=false;
     f.userData.baseY=spot.y; f.userData.name=name;
-    initFriendAI(scene,f,spot,name);
+    const seat=CAMPFIRE_SEATS[Math.max(0,fireOrder.indexOf(name))%CAMPFIRE_SEATS.length];
+    initFriendAI(scene,f,spot,name,seat);
     scene.add(f); W.friends[name]=f;
   }
 
@@ -2046,6 +2148,25 @@ export function updateWorld(W,time,dt){
       if(h){h.material.opacity=c.userData.glow.intensity*(.75+.2*Math.sin(time*12+i*1.7));h.scale.setScalar(.62+.05*Math.sin(time*9+i));}}
   }
   if(W.wheel)W.wheel.userData.wheel.rotation.z-=dt*.6;
+  // campfire: flickering flames, warm light, rising sparks
+  if(W.campfire){
+    const u=W.campfire.userData, t=time;
+    const fl=.86+.12*Math.sin(t*13.2)+.06*Math.sin(t*23.4);
+    for(let i=0;i<u.flames.length;i++){
+      const f=u.flames[i], wob=Math.sin(t*(10+i*1.7)+i*1.9);
+      f.scale.set(1+wob*.08, fl*(1+.1*Math.sin(t*8.3+i*2.1)), 1+wob*.06);
+      if(i>=3) f.position.x=(i===3?.15:-.14)+wob*.02;
+    }
+    u.light.intensity=(.65+nf*1.35)*fl;
+    if(u.halo){ u.halo.material.opacity=(.16+nf*.42)*fl; u.halo.scale.setScalar(1.35*(.94+.1*fl)); }
+    if(u.groundGlow) u.groundGlow.material.opacity=.07+nf*.2;
+    for(const sp of u.sparks){
+      const k=(t*sp.userData.sp+sp.userData.ph)%1, ph=sp.userData.ph;
+      sp.position.set(Math.sin(k*7+ph*6)*.16*k, .32+k*1.1, Math.cos(k*5+ph*4)*.14*k);
+      sp.scale.setScalar(.1+k*.14);
+      sp.material.opacity=(1-k)*(k<.15?k/.15:1)*(.2+.55*nf);
+    }
+  }
   for(const b of W.balloons){b.position.y=b.userData.baseY+Math.sin(time*1.2+b.userData.ph)*.08;b.rotation.z=Math.sin(time*.9+b.userData.ph)*.05;}
   // pond ripples + drifting clouds
   if(W.pond&&W.pond.userData.waterMat)W.pond.userData.waterMat.uniforms.uTime.value=time;

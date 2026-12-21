@@ -14,7 +14,7 @@ export const ZONES = [
   { id: 'table',   kind: 'table',   x:  1.25, z: -3.35, r: 1.4, label: 'Стол с угощением' },
   { id: 'pond',    kind: 'pond',    x:  4.25, z: -1.25, r: 2.1, label: 'Пруд и мостик' },
   { id: 'wheel',   kind: 'wheel',   x:  5.3,  z:  2.3,  r: 1.0, label: 'Колесо' },
-  { id: 'bed',     kind: 'bed',     x: -6.0,  z:  1.9,  r: 1.15, label: 'Кроватка' },
+  { id: 'campfire', kind: 'campfire', x: -5.8, z: 1.95, r: 1.2, label: 'Костёр' },
   { id: 'mailbox', kind: 'mailbox', x:  2.35, z:  1.75, r: 0.45, label: 'Почтовый ящик' },
   { id: 'gifts',   kind: 'gifts',   x: -1.0,  z: -4.7,  r: 0.65, label: 'Подарки' },
 ];
@@ -34,7 +34,6 @@ export const SOLIDS = [
 ];
 
 export const HOME = { x: 0, z: 0.75, y: RUG_Y };
-export const BED_SPOT = { x: -5.62, z: 1.78, y: 1.06 };
 export const RUG = { x: 0, z: 0, r: 2.5 };
 export const GARDEN = { x: -2.7, y: GROUND_Y, z: 3.15 };
 export const POND = { x: 4.25, y: GROUND_Y, z: -1.25 };
@@ -43,7 +42,12 @@ export const TABLE = { x: 1.25, y: GROUND_Y, z: -3.35 };
 // world-space y where the cake base sits: table top (table group at GROUND_Y + local top .85)
 export const CAKE_Y = 1.35;
 export const WHEEL = { x: 5.3, y: GROUND_Y, z: 2.3, rot: -0.55 };
-export const BED = { x: -6.0, y: GROUND_Y, z: 1.9, rot: 0.95 };
+export const CAMPFIRE = { x: -5.8, y: GROUND_Y, z: 1.95 };
+// six little log stools around the campfire, where the meadow friends gather at night
+export const CAMPFIRE_SEATS = Array.from({ length: 6 }, (_, i) => {
+  const a = -Math.PI + (i + 0.5) * Math.PI / 3;
+  return { angle: a, x: CAMPFIRE.x + Math.cos(a) * 1.02, z: CAMPFIRE.z + Math.sin(a) * 1.02 };
+});
 export const MAILBOX = { x: 2.35, y: GROUND_Y, z: 1.75, rot: -0.72 };
 export const GIFTS = { x: -1.0, y: GROUND_Y, z: -4.7 };
 
@@ -102,7 +106,7 @@ export const PATH_CURVES = [
   { to: 'table',   pts: [[0.3, -2.28], [0.75, -2.55], [1.2, -1.95]] },
   { to: 'pond',    pts: [[2.2, -0.55], [2.1, -0.95], [2.25, -1.25]] },
   { to: 'mailbox', pts: [[2.9, 0.9], [2.2, 1.05], [1.9, 1.38]] },
-  { to: 'bed',     pts: [[-2.3, 1.55], [-3.7, 2.2], [-4.7, 1.98]] },
+  { to: 'campfire', pts: [[-2.25, 1.45], [-3.3, 2.05], [-4.25, 2.0]] },
   { to: 'wheel',   pts: [[2.05, 1.2], [3.3, 0.75], [4.4, 1.6]] },
 ];
 
