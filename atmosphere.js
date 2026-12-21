@@ -44,9 +44,9 @@ const NUM_KEYS = ['hemi', 'sunI', 'el', 'az', 'fillI', 'exp', 'env'];
 // Soft weather moods. Each has a day and a night sky pair, plus multipliers.
 export const WEATHER_MOODS = {
   sunny: null,
-  cloudy: { topDay: 0xb6c4de, botDay: 0xe4e0ea, topNight: 0x2b3458, botNight: 0x4a5379, sunMul: .62, hemiMul: .96, amount: .72, fogNear: 20, fogFar: 46, glow: .18 },
-  rain: { topDay: 0x98a6c2, botDay: 0xc6cada, topNight: 0x252d50, botNight: 0x3d4668, sunMul: .42, hemiMul: .90, amount: .82, fogNear: 14, fogFar: 36, glow: .30 },
-  snow: { topDay: 0xc7d6ea, botDay: 0xf2f0f6, topNight: 0x333e68, botNight: 0x596182, sunMul: .72, hemiMul: 1.02, amount: .78, fogNear: 16, fogFar: 40, glow: .24 },
+  cloudy: { topDay: 0xb6c4de, botDay: 0xe4e0ea, topNight: 0x2b3458, botNight: 0x4a5379, sunMul: .62, hemiMul: .96, amount: .72, fogNear: 31, fogFar: 70, glow: .18 },
+  rain: { topDay: 0x98a6c2, botDay: 0xc6cada, topNight: 0x252d50, botNight: 0x3d4668, sunMul: .42, hemiMul: .90, amount: .82, fogNear: 24, fogFar: 62, glow: .30 },
+  snow: { topDay: 0xc7d6ea, botDay: 0xf2f0f6, topNight: 0x333e68, botNight: 0x596182, sunMul: .72, hemiMul: 1.02, amount: .78, fogNear: 26, fogFar: 66, glow: .24 },
 };
 
 function mixHex(a, b, t) {
@@ -72,7 +72,7 @@ export function sampleAtmosphere(hour, weather = 'sunny') {
   out.daylight = day;
   out.night = day < .35;
   out.stars = Math.max(0, Math.min(1, 1 - day * 1.7));
-  out.fogNear = 26; out.fogFar = 52;
+  out.fogNear = 38; out.fogFar = 76;
   out.glow = 0;
 
   const mood = WEATHER_MOODS[weather] || null;

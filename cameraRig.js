@@ -1,9 +1,9 @@
 // ============ Orbit camera rig (pure math, no DOM / three) ============
 // Spherical orbit around the diorama centre: drag to spin/tilt, wheel or pinch to zoom.
-// The default view reproduces the original cozy Animal-Crossing-style framing:
-// camera at look + (9.0, 8.4, 10.35).
+// The default view reproduces the original cozy Animal-Crossing-style framing,
+// pulled back for the enlarged island: camera at look + (13.4, 12.5, 15.4).
 
-export const VIEW_DEFAULT = Object.freeze({ yaw: 0.7157, pitch: 0.5496, dist: 16.084 });
+export const VIEW_DEFAULT = Object.freeze({ yaw: 0.7157, pitch: 0.5496, dist: 24.0 });
 export const VIEW_LIMITS = Object.freeze({ minPitch: 0.16, maxPitch: 1.22, minZoom: 0.72, maxZoom: 1.38 });
 
 const TAU = Math.PI * 2;

@@ -11,7 +11,7 @@ describe('cameraRig: orbit camera', () => {
     const o = orbitOffset(v, 1, 1);
     expect(Math.hypot(o.x, o.y, o.z)).toBeCloseTo(v.dist, 5);
     expect(o.x).toBeGreaterThan(0); expect(o.z).toBeGreaterThan(0); expect(o.y).toBeGreaterThan(0);
-    expect(o.y).toBeCloseTo(8.43, 1);
+    expect(o.y).toBeCloseTo(12.54, 1);
   });
 
   test('yaw wraps into (-PI, PI]', () => {

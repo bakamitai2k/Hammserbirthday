@@ -189,7 +189,7 @@ const camera = new THREE.PerspectiveCamera(36, 1, .1, 160);
 // orbit camera state (see cameraRig.js): yaw/pitch/dist around CAM.look + user zoom
 const CAM = {
   ...defaultView(),
-  look: new THREE.Vector3(0.0, 0.5, 0.15),
+  look: new THREE.Vector3(0.4, 0.5, 0.6),
   zoom: 1, zoomTarget: 1, userZoom: 1, distScale: 1,
   mouseX: 0, mouseY: 0,
   dragging: false, yawVel: 0, pitchVel: 0, resetting: false,
@@ -204,8 +204,8 @@ const CAM = {
 const hemi = new THREE.HemisphereLight(0xfff4e0, 0xf7cfe0, .85); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe6b8, 2.1); sun.position.set(6, 10, 4);
 sun.castShadow = !LITE; sun.shadow.mapSize.set(LITE ? 512 : 2048, LITE ? 512 : 2048);
-sun.shadow.camera.left = -12.5; sun.shadow.camera.right = 12.5; sun.shadow.camera.top = 12.5; sun.shadow.camera.bottom = -12.5;
-sun.shadow.camera.near = 1; sun.shadow.camera.far = 40; sun.shadow.bias = -.0005; sun.shadow.normalBias = .02; sun.shadow.radius = 4;
+sun.shadow.camera.left = -18.5; sun.shadow.camera.right = 18.5; sun.shadow.camera.top = 18.5; sun.shadow.camera.bottom = -18.5;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 58; sun.shadow.bias = -.0005; sun.shadow.normalBias = .02; sun.shadow.radius = 4;
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0xcfe4ff, .5); fill.position.set(-6, 5, -4); scene.add(fill);
 // pastel rim light from behind: separates hammy and props from the background
@@ -1963,8 +1963,8 @@ function updateDayNight(dt) {
   // lights: pastel hemisphere + warm sun with an arc across the sky + cool fill
   hemi.color.setHex(P.sky); hemi.groundColor.setHex(P.gnd); hemi.intensity = P.hemi * .86;
   sun.color.setHex(P.sun); sun.intensity = P.sunI * 1.05;
-  const elev = lerp(.22, 1.12, P.el), hz = Math.cos(elev) * 15;
-  _sunDir.set(Math.cos(P.az) * hz, Math.sin(elev) * 15 + 1.2, Math.sin(P.az) * hz);
+  const elev = lerp(.22, 1.12, P.el), hz = Math.cos(elev) * 22;
+  _sunDir.set(Math.cos(P.az) * hz, Math.sin(elev) * 22 + 1.2, Math.sin(P.az) * hz);
   sun.position.copy(_sunDir);
   // virtual sky sun / moon: place it on the far side of the island so it shows in the default view
   const skyAz = P.az + Math.PI, skyEl = lerp(.30, .42, clamp((P.el - .22) / .9, 0, 1));

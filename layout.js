@@ -2,112 +2,112 @@
 // One spacious pastel island: every zone has its own place, paths connect them,
 // decor lives at the edges. Both world.js (3D placement) and unit tests use this file.
 
-export const ISLAND_R = 9.3;
+export const ISLAND_R = 13.5;
 export const GROUND_Y = 0.5;
 export const RUG_Y = 0.596;
-export const WALK_R = 8.2;
+export const WALK_R = 12.2;
 
 // solid zones (footprint circles; garden keeps its own rectangular footprint)
 export const ZONES = [
-  { id: 'house',   kind: 'house',   x: -4.2, z: -3.2, r: 1.75, label: 'Домик Хэмми' },
-  { id: 'garden',  kind: 'garden',  x: -2.7, z:  3.15, r: 1.9, label: 'Садик' },
-  { id: 'table',   kind: 'table',   x:  1.25, z: -3.35, r: 1.4, label: 'Стол с угощением' },
-  { id: 'pond',    kind: 'pond',    x:  4.25, z: -1.25, r: 2.1, label: 'Пруд и мостик' },
-  { id: 'wheel',   kind: 'wheel',   x:  5.3,  z:  2.3,  r: 1.0, label: 'Колесо' },
-  { id: 'campfire', kind: 'campfire', x: -5.8, z: 1.95, r: 1.2, label: 'Костёр' },
-  { id: 'mailbox', kind: 'mailbox', x:  2.35, z:  1.75, r: 0.45, label: 'Почтовый ящик' },
-  { id: 'gifts',   kind: 'gifts',   x: -1.0,  z: -4.7,  r: 0.65, label: 'Подарки' },
+  { id: 'house',   kind: 'house',   x: -6.4, z: -4.6, r: 2.1,  label: 'Домик Хэмми' },
+  { id: 'garden',  kind: 'garden',  x: -3.8, z:  6.4, r: 1.9,  label: 'Садик' },
+  { id: 'table',   kind: 'table',   x:  2.6, z: -5.8, r: 1.5,  label: 'Стол с угощением' },
+  { id: 'pond',    kind: 'pond',    x:  7.2, z: -2.7, r: 2.25, label: 'Пруд и мостик' },
+  { id: 'wheel',   kind: 'wheel',   x:  6.8, z:  2.2, r: 1.2,  label: 'Колесо' },
+  { id: 'campfire', kind: 'campfire', x: -8.2, z: 2.2, r: 2.35, label: 'Костёр' },
+  { id: 'mailbox', kind: 'mailbox', x:  3.85, z: 2.65, r: 0.45, label: 'Почтовый ящик' },
+  { id: 'gifts',   kind: 'gifts',   x: -1.0,  z: -6.4,  r: 0.65, label: 'Подарки' },
 ];
 
 export const SOLIDS = [
   ...ZONES.filter(z => z.kind !== 'garden'),
-  { id: 'tree1', kind: 'tree', x: 7.0,  z: -3.3, r: 1.0 },
-  { id: 'tree2', kind: 'tree', x: -6.7, z: -0.8, r: 0.95 },
-  { id: 'tree3', kind: 'tree', x: -5.6, z:  4.8, r: 0.9 },
-  { id: 'tree4', kind: 'tree', x: -7.9, z:  1.4, r: 0.8 },
-  { id: 'tree5', kind: 'tree', x: 7.6,  z:  0.9, r: 0.8 },
-  { id: 'lantern1', kind: 'lantern', x: -0.8, z: -2.5, r: 0.18 },
-  { id: 'lantern2', kind: 'lantern', x:  4.2, z:  1.8, r: 0.18 },
-  { id: 'lantern3', kind: 'lantern', x: -4.0, z:  1.0, r: 0.18 },
-  { id: 'lantern4', kind: 'lantern', x:  0.8, z:  4.1, r: 0.18 },
-  { id: 'lantern5', kind: 'lantern', x: -2.2, z: -2.2, r: 0.18 },
+  { id: 'tree1', kind: 'tree', x: 10.4,  z: -4.8, r: 1.0 },
+  { id: 'tree2', kind: 'tree', x: -10.6, z: -2.6, r: 0.95 },
+  { id: 'tree3', kind: 'tree', x: -7.6,  z:  8.4, r: 0.9 },
+  { id: 'tree4', kind: 'tree', x: -7.8,  z: -8.8, r: 0.8 },
+  { id: 'tree5', kind: 'tree', x: 11.2,  z:  1.6, r: 0.8 },
+  { id: 'lantern1', kind: 'lantern', x: -1.4, z: -3.0, r: 0.18 },
+  { id: 'lantern2', kind: 'lantern', x:  3.05, z: -1.0, r: 0.18 },
+  { id: 'lantern3', kind: 'lantern', x: -3.1, z:  1.6, r: 0.18 },
+  { id: 'lantern4', kind: 'lantern', x:  1.4, z:  4.4, r: 0.18 },
+  { id: 'lantern5', kind: 'lantern', x: -0.7, z: -3.6, r: 0.18 },
 ];
 
 export const HOME = { x: 0, z: 0.75, y: RUG_Y };
 export const RUG = { x: 0, z: 0, r: 2.5 };
-export const GARDEN = { x: -2.7, y: GROUND_Y, z: 3.15 };
-export const POND = { x: 4.25, y: GROUND_Y, z: -1.25 };
-export const HOUSE = { x: -4.2, y: GROUND_Y, z: -3.2, rot: 0.92 };
-export const TABLE = { x: 1.25, y: GROUND_Y, z: -3.35 };
+export const GARDEN = { x: -3.8, y: GROUND_Y, z: 6.4 };
+export const POND = { x: 7.2, y: GROUND_Y, z: -2.7 };
+export const HOUSE = { x: -6.4, y: GROUND_Y, z: -4.6, rot: 0.92 };
+export const TABLE = { x: 2.6, y: GROUND_Y, z: -5.8 };
 // world-space y where the cake base sits: table top (table group at GROUND_Y + local top .85)
 export const CAKE_Y = 1.35;
-export const WHEEL = { x: 5.3, y: GROUND_Y, z: 2.3, rot: -0.55 };
-export const CAMPFIRE = { x: -5.8, y: GROUND_Y, z: 1.95 };
+export const WHEEL = { x: 6.8, y: GROUND_Y, z: 2.2, rot: -0.55 };
+export const CAMPFIRE = { x: -8.2, y: GROUND_Y, z: 2.2 };
 // six little log stools around the campfire, where the meadow friends gather at night
 export const CAMPFIRE_SEATS = Array.from({ length: 6 }, (_, i) => {
   const a = -Math.PI + (i + 0.5) * Math.PI / 3;
-  return { angle: a, x: CAMPFIRE.x + Math.cos(a) * 1.02, z: CAMPFIRE.z + Math.sin(a) * 1.02 };
+  return { angle: a, x: CAMPFIRE.x + Math.cos(a) * 1.9, z: CAMPFIRE.z + Math.sin(a) * 1.9 };
 });
-export const MAILBOX = { x: 2.35, y: GROUND_Y, z: 1.75, rot: -0.72 };
-export const GIFTS = { x: -1.0, y: GROUND_Y, z: -4.7 };
+export const MAILBOX = { x: 3.85, y: GROUND_Y, z: 2.65, rot: -0.72 };
+export const GIFTS = { x: -1.0, y: GROUND_Y, z: -6.4 };
 
 export const TREES = [
-  { id: 'tree1', x: 7.0, z: -3.3, y: GROUND_Y, scale: 1.15, variant: 'blossom' },
-  { id: 'tree2', x: -6.7, z: -0.8, y: GROUND_Y, scale: 1.1, variant: 'round' },
-  { id: 'tree3', x: -5.6, z: 4.8, y: GROUND_Y, scale: 1.0, variant: 'blossom' },
-  { id: 'tree4', x: -7.9, z: 1.4, y: GROUND_Y, scale: .95, variant: 'round' },
-  { id: 'tree5', x: 7.6, z: 0.9, y: GROUND_Y, scale: 0.95, variant: 'pine' },
+  { id: 'tree1', x: 10.4,  z: -4.8, y: GROUND_Y, scale: 1.15, variant: 'blossom' },
+  { id: 'tree2', x: -10.6, z: -2.6, y: GROUND_Y, scale: 1.1,  variant: 'round' },
+  { id: 'tree3', x: -7.6,  z:  8.4, y: GROUND_Y, scale: 1.0,  variant: 'blossom' },
+  { id: 'tree4', x: -7.8,  z: -8.8, y: GROUND_Y, scale: .95,  variant: 'round' },
+  { id: 'tree5', x: 11.2,  z:  1.6, y: GROUND_Y, scale: .95,  variant: 'pine' },
 ];
 
 export const LANTERNS = [
-  { x: -0.8, z: -2.5 }, { x: 4.2, z: 1.8 }, { x: -4.0, z: 1.0 },
-  { x: 0.8, z: 4.1 }, { x: -2.2, z: -2.2 },
+  { x: -1.4, z: -3.0 }, { x: 3.05, z: -1.0 }, { x: -3.1, z: 1.6 },
+  { x: 1.4, z: 4.4 }, { x: -0.7, z: -3.6 },
 ];
 
 // extra lanterns bought in the decor shop (up to 4)
 export const DECOR_LANTERNS = [
-  { x: 5.0, z: 4.4 }, { x: 6.8, z: -1.0 }, { x: -7.7, z: 0.2 }, { x: -1.2, z: 6.6 },
+  { x: 9.0, z: 8.6 }, { x: 10.2, z: -1.6 }, { x: -2.8, z: -5.4 }, { x: -2.4, z: 8.4 },
 ];
 // flowerbeds bought in the decor shop (up to 4)
 export const DECOR_FLOWERBEDS = [
-  { x: -4.7, z: -0.5 }, { x: 6.6, z: 2.9 }, { x: 3.8, z: 4.7 }, { x: -2.9, z: -1.2 },
+  { x: 6.0, z: -6.2 }, { x: -5.0, z: 8.8 }, { x: 2.9, z: 7.4 }, { x: 9.2, z: 3.6 },
 ];
 
 // wild forageables growing around the island: berry bushes, clover patches and
 // mushroom clusters. Clicked in the 3D world, they go into the bag and regrow
 // every game morning. Positions keep clear of zones, paths, decor and friends.
 export const FORAGE_SPOTS = [
-  { id: 'berry_0',    item: 'berry',    x: -4.25, z:  6.50, rot: 0.4, scale: 1.0 },
-  { id: 'berry_1',    item: 'berry',    x:  0.75, z:  6.75, rot: 2.1, scale: 1.0 },
-  { id: 'berry_2',    item: 'berry',    x:  3.25, z: -3.25, rot: 4.0, scale: 0.95 },
-  { id: 'clover_0',   item: 'clover',   x: -5.75, z:  0.25, rot: 1.1, scale: 1.0 },
-  { id: 'clover_1',   item: 'clover',   x:  1.25, z:  3.25, rot: 2.7, scale: 1.0 },
-  { id: 'clover_2',   item: 'clover',   x:  3.85, z:  1.20, rot: 0.2, scale: 0.95 },
-  { id: 'mushroom_0', item: 'mushroom', x: -2.00, z:  5.75, rot: 0.7, scale: 1.0 },
-  { id: 'mushroom_1', item: 'mushroom', x: -2.25, z: -4.50, rot: 2.2, scale: 1.0 },
-  { id: 'mushroom_2', item: 'mushroom', x:  2.25, z:  3.75, rot: 3.5, scale: 0.95 },
-  { id: 'mushroom_3', item: 'mushroom', x:  0.25, z: -5.25, rot: 5.0, scale: 1.0 },
+  { id: 'berry_0',    item: 'berry',    x:  1.40, z:  8.60, rot: 0.4, scale: 1.0 },
+  { id: 'berry_1',    item: 'berry',    x:  7.60, z:  8.00, rot: 2.1, scale: 1.0 },
+  { id: 'berry_2',    item: 'berry',    x:  7.60, z: -5.60, rot: 4.0, scale: 0.95 },
+  { id: 'clover_0',   item: 'clover',   x: -3.20, z: -7.80, rot: 1.1, scale: 1.0 },
+  { id: 'clover_1',   item: 'clover',   x: -6.90, z:  5.20, rot: 2.7, scale: 1.0 },
+  { id: 'clover_2',   item: 'clover',   x:  8.60, z: -0.50, rot: 0.2, scale: 0.95 },
+  { id: 'mushroom_0', item: 'mushroom', x: -1.20, z:  9.40, rot: 0.7, scale: 1.0 },
+  { id: 'mushroom_1', item: 'mushroom', x: -5.40, z: -7.20, rot: 2.2, scale: 1.0 },
+  { id: 'mushroom_2', item: 'mushroom', x:  5.20, z: -7.80, rot: 3.5, scale: 0.95 },
+  { id: 'mushroom_3', item: 'mushroom', x: -8.40, z: -1.20, rot: 5.0, scale: 1.0 },
 ];
 
 // friends stand around the meadow; unlocked by story progress
 export const FRIEND_SPOTS = {
-  hryunik: { x: 2.8,   y: GROUND_Y, z: 0.0,  rot: 0.22 },
-  misha:   { x: -2.95, y: GROUND_Y, z: -0.9, rot: 1.25 },
-  tisha:   { x: -4.6,  y: GROUND_Y, z: 0.6,  rot: 1.35 },
-  pryg:    { x: -0.4,  y: GROUND_Y, z: 2.8,  rot: 1.1 },
-  romashka:{ x: -2.8,  y: GROUND_Y, z: 1.2,  rot: 1.05 },
-  ulya:    { x: 4.8,   y: GROUND_Y, z: -4.4, rot: 0.0 },
+  hryunik: { x: 4.6,  y: GROUND_Y, z: 0.4,  rot: 0.22 },
+  misha:   { x: -3.4, y: GROUND_Y, z: -1.0, rot: 1.25 },
+  tisha:   { x: -6.4, y: GROUND_Y, z: -0.4, rot: 1.35 },
+  pryg:    { x:  0.4, y: GROUND_Y, z: 5.2,  rot: 1.1 },
+  romashka:{ x: -4.7, y: GROUND_Y, z: 3.0,  rot: 1.05 },
+  ulya:    { x:  4.4, y: GROUND_Y, z: -4.2, rot: 0.0 },
 };
 
 // soft curved sand paths linking the rug with each zone (also drawn as ribbons in world.js)
 export const PATH_CURVES = [
-  { to: 'house',   pts: [[-1.65, -1.6], [-2.35, -2.05], [-3.0, -2.35]] },
-  { to: 'garden',  pts: [[-1.3, 1.9], [-2.0, 2.55], [-2.65, 2.0]] },
-  { to: 'table',   pts: [[0.3, -2.28], [0.75, -2.55], [1.2, -1.95]] },
-  { to: 'pond',    pts: [[2.2, -0.55], [2.1, -0.95], [2.25, -1.25]] },
-  { to: 'mailbox', pts: [[2.9, 0.9], [2.2, 1.05], [1.9, 1.38]] },
-  { to: 'campfire', pts: [[-2.25, 1.45], [-3.3, 2.05], [-4.25, 2.0]] },
-  { to: 'wheel',   pts: [[2.05, 1.2], [3.3, 0.75], [4.4, 1.6]] },
+  { to: 'house',   pts: [[-2.10, -1.60], [-3.30, -2.70], [-4.55, -3.35]] },
+  { to: 'garden',  pts: [[-1.33,  2.24], [-2.05,  3.80], [-3.00,  5.15]] },
+  { to: 'table',   pts: [[ 0.98, -2.45], [ 1.55, -3.55], [ 1.98, -4.45]] },
+  { to: 'pond',    pts: [[ 2.43, -0.91], [ 3.75, -1.40], [ 4.95, -1.90]] },
+  { to: 'mailbox', pts: [[ 2.20,  1.38], [ 2.85,  1.90], [ 3.50,  2.25]] },
+  { to: 'campfire', pts: [[-2.51, 0.70], [-4.25, 1.00], [-5.90, 1.58]] },
+  { to: 'wheel',   pts: [[ 2.47,  0.80], [ 4.10,  1.30], [ 5.55,  1.75]] },
 ];
 
 function quadPoint(p0, p1, p2, t) {
@@ -141,14 +141,16 @@ export function groundHeightAt(x, z) {
 
 // walkable spots the hamster may stroll to (checked by validateLayout)
 export const WANDER_SPOTS = [
-  { x: 0.0, z: 0.75 }, { x: 1.4, z: 0.2 }, { x: -1.5, z: 1.3 }, { x: 2.0, z: 0.1 },
-  { x: -1.8, z: 0.8 }, { x: -1.55, z: 1.72 }, { x: 0.8, z: 2.2 }, { x: -3.4, z: 1.1 },
-  { x: 2.9, z: 0.2 }, { x: -2.6, z: 0.4 }, { x: 0.6, z: -1.75 }, { x: -0.4, z: -2.2 },
+  { x: 0.0, z: 0.75 }, { x: 1.8, z: 0.2 }, { x: -1.8, z: 1.2 }, { x: 2.4, z: 0.0 },
+  { x: -2.0, z: 0.6 }, { x: -1.55, z: 1.72 }, { x: 0.8, z: 2.2 }, { x: -3.4, z: 1.1 },
+  { x: 3.2, z: 0.2 }, { x: -2.6, z: 0.4 }, { x: 0.6, z: -1.75 }, { x: -0.4, z: -2.2 },
+  { x: 3.9, z: 1.5 }, { x: -2.9, z: 3.5 }, { x: 4.4, z: -2.6 }, { x: -4.3, z: -2.6 },
+  { x: 1.0, z: -3.2 },
 ];
 
 export function pathStones() {
   const out = [];
-  const solids = SOLIDS.map(s => ({ ...s, r: (s.kind === 'pond' ? 1.5 : s.r) + 0.10 }));
+  const solids = SOLIDS.map(s => ({ ...s, r: s.r + 0.10 }));
   const inGardenRect = (x, z) => Math.abs(x - GARDEN.x) < 1.62 && Math.abs(z - GARDEN.z) < 1.08;
   for (const curve of PATH_CURVES) {
     const [p0, p1, p2] = curve.pts;
@@ -167,11 +169,7 @@ export function pathStones() {
 // tracked circular "zone" check used by tests and decor placement
 export function hitsSolid(x, z, pad = 0) {
   if (Math.abs(x - GARDEN.x) < 1.58 + pad && Math.abs(z - GARDEN.z) < 1.04 + pad) return true;
-  return SOLIDS.some(s => {
-    // the pond's collision circle also covers the bridge; stones may approach the bridge
-    const r = s.kind === 'pond' ? 1.5 : s.r;
-    return distance(x, z, s.x, s.z) < r + pad;
-  });
+  return SOLIDS.some(s => distance(x, z, s.x, s.z) < s.r + pad);
 }
 
 // deterministic random (mulberry32)
@@ -201,20 +199,20 @@ export function generateDecor(seed = 20261216) {
   };
   const tufts = [], flowers = [], mushrooms = [];
   let guard = 0;
-  while (tufts.length < 110 && guard++ < 4000) {
-    const a = r() * Math.PI * 2, rad = 2.9 + r() * 5.9;
+  while (tufts.length < 160 && guard++ < 7000) {
+    const a = r() * Math.PI * 2, rad = 2.9 + r() * 10.2;
     const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
     if (!free(x, z, 0.12)) continue;
     tufts.push({ x, z, n: 2 + Math.floor(r() * 3), rot: r() * 6.28, tone: Math.floor(r() * 3) });
   }
   guard = 0;
-  while (flowers.length < 46 && guard++ < 5000) {
-    const a = r() * Math.PI * 2, rad = 3.0 + r() * 5.6;
+  while (flowers.length < 68 && guard++ < 8000) {
+    const a = r() * Math.PI * 2, rad = 3.0 + r() * 9.6;
     const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
     if (!free(x, z, 0.2)) continue;
     flowers.push({ x, z, scale: 0.68 + r() * 0.55, color: Math.floor(r() * 5), rot: r() * 6.28, sway: r() * 6.28 });
   }
-  const shroomSpots = [[-6.2, 3.6], [5.5, 3.8], [-3.9, -4.5], [6.4, -4.2], [0.3, 6.7], [-7.4, 2.6]];
+  const shroomSpots = [[-6.0, 10.0], [8.2, 7.6], [-3.8, -6.4], [3.2, 10.8], [-10.6, 4.0], [1.0, -8.6]];
   for (const [x, z] of shroomSpots) {
     if (free(x, z, 0.2)) mushrooms.push({ x, z, scale: 0.7 + r() * 0.35, tone: Math.floor(r() * 3) });
   }

@@ -195,7 +195,7 @@ function quadPt(p0, p1, p2, t) {
   const u = 1 - t;
   return [u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]];
 }
-const PATH_EXTENDS = { house: [-3.4, -2.62], garden: [-2.7, 2.36], table: [1.25, -2.2], wheel: [4.72, 1.92], campfire: [-4.5, 1.97] };
+const PATH_EXTENDS = { house: [-5.15, -3.55], garden: [-3.15, 5.3], table: [2.05, -4.5], wheel: [5.7, 1.84], campfire: [-6.0, 1.6] };
 function ribbonGeo(pts, width, yOff) {
   const pos = [], uv = [], idx = []; let len = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -1097,47 +1097,52 @@ function buildWheel(){
 function buildCampfire(){
   // cosy campsite: stone ring, glowing embers, crossed logs, dancing flames and six little log stools
   const g=new THREE.Group();
+  const pit=new THREE.Group(); g.add(pit);
   const stone=M(0xb7b1ab,{rough:.95}), stoneD=M(0x938d87,{rough:.95}), stoneL=M(0xd6d0c8,{rough:.9});
   const wood=M(0xa46f43,{rough:.9}), woodD=M(0x71482b,{rough:.95}), char=M(0x3d2c26,{rough:1});
   const ash=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.4,.46,.055,18),M(0x5f504a,{rough:1})));
-  ash.position.y=.03; g.add(ash);
+  ash.position.y=.03; pit.add(ash);
   for(let i=0;i<10;i++){
     const a=i/10*Math.PI*2+.2;
     const s=shadow(new THREE.Mesh(new THREE.DodecahedronGeometry(.115+(i%3)*.012,0), i%2?stone:stoneL));
-    s.position.set(Math.cos(a)*.46,.085,Math.sin(a)*.46); s.scale.set(1.12,.78,1.02); s.rotation.y=a*1.7; g.add(s);
+    s.position.set(Math.cos(a)*.46,.085,Math.sin(a)*.46); s.scale.set(1.12,.78,1.02); s.rotation.y=a*1.7; pit.add(s);
   }
   // four charred logs leaning into the fire
   const logDefs=[[1.2,.35,-.05,.13],[1.06,-.95,.04,.15],[-1.15,.7,.06,.12],[-1.02,-.55,-.06,.14]];
   for(const [rz,ry,px,py] of logDefs){
     const log=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.052,.07,.62,8),char));
-    log.position.set(0,py,0); log.rotation.set(.35,ry,rz); g.add(log);
+    log.position.set(0,py,0); log.rotation.set(.35,ry,rz); pit.add(log);
   }
   // warm ember pile
   const emberMat=new THREE.MeshBasicMaterial({color:0xff8a3a});
   const emberMat2=new THREE.MeshBasicMaterial({color:0xffc45c});
   for(const [ex,ey,ez,er,hot] of [[0,.09,.02,.09,1],[.1,.085,-.05,.07,0],[-.09,.085,.05,.07,0],[.02,.09,.1,.06,1],[-.04,.09,-.1,.06,0]]){
     const e=new THREE.Mesh(new THREE.SphereGeometry(er,10,8),hot?emberMat2:emberMat);
-    e.position.set(ex,ey,ez); e.scale.y=.55; g.add(e);
+    e.position.set(ex,ey,ez); e.scale.y=.55; pit.add(e);
   }
   // layered flames: outer orange, middle gold, cream core + two little side tongues
   const flames=[];
   const mkFlame=(r,h,color,x,z,baseY=0)=>{
     const f=new THREE.Mesh(new THREE.ConeGeometry(r,h,10),new THREE.MeshBasicMaterial({color}));
-    f.position.set(x,baseY+h/2,z); g.add(f); flames.push(f); return f;
+    f.position.set(x,baseY+h/2,z); pit.add(f); flames.push(f); return f;
   };
   const fOut=mkFlame(.17,.5,0xff8a3d,0,0,.08);
   mkFlame(.105,.36,0xffc552,0,0,.09);
   mkFlame(.062,.25,0xfff2b8,0,0,.1);
   mkFlame(.1,.3,0xff9b46,.15,0,.06);
   mkFlame(.085,.26,0xffa24e,-.14,.06,.06);
-  const halo=makeGlow(0xffa25a,1.35,.28); halo.position.set(0,.34,0); g.add(halo);
-  const light=new THREE.PointLight(0xffa257,1.2,4.6); light.position.set(0,.5,0); g.add(light);
+  const halo=makeGlow(0xffa25a,1.35,.28); halo.position.set(0,.34,0); pit.add(halo);
+  const light=new THREE.PointLight(0xffa257,1.2,4.6); light.position.set(0,.5,0); pit.add(light);
   // rising sparks (soft glow sprites)
   const sparks=[];
   for(let i=0;i<6;i++){
     const sp=makeGlow(i%2?0xffd07a:0xff9d52,.16,0);
-    sp.position.set(0,.3,0); sp.userData={ph:i/6,sp:.55+i*.07}; g.add(sp); sparks.push(sp);
+    sp.position.set(0,.3,0); sp.userData={ph:i/6,sp:.55+i*.07}; pit.add(sp); sparks.push(sp);
   }
+  // warm contact glow on the ground (painted disc, not a shadow)
+  const groundGlow=new THREE.Mesh(new THREE.CircleGeometry(1.35,24),new THREE.MeshBasicMaterial({color:0xff9d58,transparent:true,opacity:.14,depthWrite:false}));
+  groundGlow.rotation.x=-Math.PI/2; groundGlow.position.y=.012; pit.add(groundGlow);
+  pit.scale.setScalar(1.4);
   // little log stools around the fire
   for(const seat of CAMPFIRE_SEATS){
     const sx=seat.x-CAMPFIRE.x, sz=seat.z-CAMPFIRE.z;
@@ -1148,9 +1153,6 @@ function buildCampfire(){
     // little bark rings on the cut face
     const ring=new THREE.Mesh(new THREE.TorusGeometry(.09,.012,6,14),woodD); ring.rotation.x=Math.PI/2; ring.position.set(sx,.214,sz); g.add(ring);
   }
-  // warm contact glow on the ground (painted disc, not a shadow)
-  const groundGlow=new THREE.Mesh(new THREE.CircleGeometry(.85,24),new THREE.MeshBasicMaterial({color:0xff9d58,transparent:true,opacity:.14,depthWrite:false}));
-  groundGlow.rotation.x=-Math.PI/2; groundGlow.position.y=.012; g.add(groundGlow);
   g.userData={flames,forcedOuter:fOut,halo,light,sparks,groundGlow};
   return g;
 }
@@ -1297,7 +1299,7 @@ function buildFence(){
   const g=new THREE.Group();
   const picketMat=M(0xfffbf4,{rough:.82});
   const railMat=M(0xfff1e2,{rough:.88});
-  const R=ISLAND_R-.35, a0=Math.PI*.56, a1=Math.PI*1.63, n=34;
+  const R=ISLAND_R-.35, a0=Math.PI*.56, a1=Math.PI*1.63, n=48;
   const picketGeo=new THREE.BoxGeometry(.115,.5,.05);
   const tipGeo=new THREE.ConeGeometry(.074,.14,4);
   for(let i=0;i<=n;i++){
@@ -1312,7 +1314,7 @@ function buildFence(){
     g.add(p);
   }
   for(const yy of [.70,.88]){
-    const geo=new THREE.TorusGeometry(R-.055,.032,6,96,a1-a0);
+    const geo=new THREE.TorusGeometry(R-.055,.032,6,144,a1-a0);
     geo.rotateX(Math.PI/2); geo.rotateY(-a0);
     const rail=shadow(new THREE.Mesh(geo,railMat)); rail.position.y=GROUND_Y+(yy-.515); g.add(rail);
   }
@@ -1323,7 +1325,7 @@ function buildFence(){
 export function buildParticles(count=140){
   const geo=new THREE.BufferGeometry();
   const pos=new Float32Array(count*3),seed=new Float32Array(count);
-  for(let i=0;i<count;i++){const a=Math.random()*6.28,r=Math.sqrt(Math.random())*5.6;
+  for(let i=0;i<count;i++){const a=Math.random()*6.28,r=Math.sqrt(Math.random())*8.2;
     pos[i*3]=Math.cos(a)*r;pos[i*3+1]=.7+Math.random()*3.4;pos[i*3+2]=Math.sin(a)*r;seed[i]=Math.random();}
   geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
   geo.setAttribute('aSeed',new THREE.BufferAttribute(seed,1));
@@ -1638,9 +1640,9 @@ function emojiTex(ch, size = 96) {
 function buildButterflies(scene) {
   const list = [];
   const defs = [
-    { emoji: '🦋', cx: 2.6, cz: 2.0, rx: 2.2, rz: 1.8, y: 1.7, speed: .55, ph: 0 },
-    { emoji: '🦋', cx: -2.4, cz: 2.2, rx: 1.7, rz: 1.5, y: 1.4, speed: .42, ph: 2.1 },
-    { emoji: '🐝', cx: -1.6, cz: -1.2, rx: 1.5, rz: 1.3, y: 1.3, speed: .7, ph: 4.0 },
+    { emoji: '🦋', cx: 4.2, cz: 3.0, rx: 3.2, rz: 2.6, y: 2.1, speed: .55, ph: 0 },
+    { emoji: '🦋', cx: -5.4, cz: 6.6, rx: 2.7, rz: 2.3, y: 1.9, speed: .42, ph: 2.1 },
+    { emoji: '🐝', cx: -3.4, cz: -2.2, rx: 2.4, rz: 2.0, y: 1.7, speed: .7, ph: 4.0 },
   ];
   for (const d of defs) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTex(d.emoji), transparent: true, depthWrite: false }));
@@ -1650,9 +1652,9 @@ function buildButterflies(scene) {
 }
 
 function buildFireflies(scene) {
-  const N = 22, pos = new Float32Array(N * 3), seeds = [];
+  const N = 26, pos = new Float32Array(N * 3), seeds = [];
   for (let i = 0; i < N; i++) {
-    const a = Math.random() * 6.28, r = 3.2 + Math.random() * 2.8;
+    const a = Math.random() * 6.28, r = 4.2 + Math.random() * 5.5;
     const b = { x: Math.cos(a) * r, z: Math.sin(a) * r, y: .9 + Math.random() * 1.8, ph: Math.random() * 6.28, sp: .3 + Math.random() * .5 };
     seeds.push(b); pos[i * 3] = b.x; pos[i * 3 + 1] = b.y; pos[i * 3 + 2] = b.z;
   }
@@ -1817,7 +1819,7 @@ function buildClouds(scene){
   const puff=(cx,cy,r)=>{const g=x.createRadialGradient(cx,cy,2,cx,cy,r);g.addColorStop(0,'rgba(255,255,255,.96)');g.addColorStop(.55,'rgba(255,255,255,.72)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.beginPath();x.arc(cx,cy,r,0,7);x.fill();};
   puff(70,78,42); puff(110,60,50); puff(152,72,44); puff(186,84,34); puff(40,86,26); puff(128,88,40);
   const tex=new THREE.CanvasTexture(c);
-  const defs=[[-15,7.5,-20,11,5.4,.88],[9,9,-24,13,6,.8],[19,7.2,-14,9,4.4,.72],[-22,6.6,-8,10,4.8,.75],[-5,10.5,-28,14,6.2,.6]];
+  const defs=[[-22,8.6,-29,16,7.8,.88],[13,10.2,-35,19,8.7,.8],[28,8.2,-20,13,6.4,.72],[-32,7.6,-12,15,7,.75],[-7,11.8,-40,20,9,.6]];
   const list=[];
   for(const [x0,y0,z0,sx,sy,op] of defs){
     const m=new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:false,fog:false,opacity:op});
@@ -1863,7 +1865,7 @@ function buildGroundDeco(){
 function buildPuddles(scene){
   const list=[];
   const mat=()=>new THREE.MeshBasicMaterial({color:0xb9e2f6,transparent:true,opacity:0,depthWrite:false,fog:false});
-  for(const [x,z,sx,sz,rot] of [[1.55,2.2,1.05,.55,.5],[-3.2,2.55,.8,.45,-.6],[2.35,-1.55,.7,.4,.25],[-1.2,-2.75,.75,.4,-.3]]){
+  for(const [x,z,sx,sz,rot] of [[2.25,3.2,1.45,.78,.5],[-4.6,3.7,1.15,.65,-.6],[3.4,-2.25,1.0,.58,.25],[-1.75,-4.0,1.05,.6,-.3]]){
     const m=new THREE.Mesh(new THREE.CircleGeometry(.42,22),mat());
     m.rotation.x=-Math.PI/2; m.rotation.z=rot; m.scale.set(sx,sz,1); m.position.set(x,.511,z); m.renderOrder=1; scene.add(m); list.push(m);
   }
@@ -1904,8 +1906,8 @@ export class SeasonDrift {
       const m = new THREE.SpriteMaterial({ map: this.tex.petalPink, transparent: true, depthWrite: false, opacity: 0 });
       const s = new THREE.Sprite(m); s.renderOrder = 2;
       s.userData = {
-        x0: (Math.random() - .5) * 12.5, z0: -4.2 + Math.random() * 9.2,
-        y: .7 + Math.random() * 5.2, vy: .7 + Math.random() * .6, sw: .6 + Math.random() * .9,
+        x0: (Math.random() - .5) * 20, z0: -9.5 + Math.random() * 19.0,
+        y: .7 + Math.random() * 6.2, vy: .7 + Math.random() * .6, sw: .6 + Math.random() * .9,
         ph: Math.random() * 6.28, size: .17 + Math.random() * .12, variant: i % 3, k: Math.random(),
       };
       s.scale.setScalar(.01); scene.add(s); this.items.push(s);
@@ -1923,7 +1925,7 @@ export class SeasonDrift {
       const want = this.tex[cfg.keys[u.variant]];
       if (s.material.map !== want) { s.material.map = want; s.material.needsUpdate = true; }
       u.y -= dt * u.vy * cfg.vy;
-      if (u.y < .5) { u.y = 5.4 + Math.random() * .9; u.x0 = (Math.random() - .5) * 12.5; u.z0 = -4.2 + Math.random() * 9.2; }
+      if (u.y < .5) { u.y = 6.2 + Math.random() * 1.0; u.x0 = (Math.random() - .5) * 20; u.z0 = -9.5 + Math.random() * 19.0; }
       const sw = time * u.sw * cfg.sw + u.ph;
       s.position.set(u.x0 + Math.sin(sw) * .8, u.y, u.z0 + Math.cos(sw * .7) * .55);
       s.material.rotation = Math.sin(sw) * .9 + Math.sin(time * 2.3 + u.ph) * .3;
@@ -1961,13 +1963,13 @@ export function buildWorld(scene){
     tr.position.set(t.x,GROUND_Y,t.z); tr.scale.setScalar(s); tr.rotation.y=t.id.length*1.3; scene.add(tr);
   }
   const EXTRA_TREES = [
-    { x: -8.0, z: -2.4, scale: .92, variant: 'round' },
-    { x: -6.3, z:  6.1, scale: .66, variant: 'round' },
-    { x: -2.8, z: -7.7, scale: .9,  variant: 'blossom' },
-    { x:  5.4, z: -6.4, scale: .88, variant: 'blossom' },
-    { x:  7.5, z:  3.2, scale: .72, variant: 'round' },
-    { x:  0.2, z: -8.5, scale: .82, variant: 'round' },
-    { x:  4.4, z:  7.7, scale: .62, variant: 'blossom' },
+    { x: -11.2, z:  6.2, scale: .62, variant: 'round' },
+    { x:  -2.8, z: 11.4, scale: .62, variant: 'blossom' },
+    { x:  -1.6, z: -11.4, scale: .82, variant: 'round' },
+    { x:   4.4, z: -11.0, scale: .88, variant: 'blossom' },
+    { x:  10.0, z:  6.6, scale: .72, variant: 'round' },
+    { x:   5.8, z: 10.2, scale: .66, variant: 'blossom' },
+    { x:  -5.0, z: -11.6, scale: .68, variant: 'round' },
   ];
   for (let i = 0; i < EXTRA_TREES.length; i++) {
     const t = EXTRA_TREES[i];
@@ -1976,18 +1978,18 @@ export function buildWorld(scene){
   }
   // lush shrubs and boulders that frame the meadow
   const BUSHES = [
-    [-6.9, -3.9, 1.0, false], [-7.7, -4.8, .85, true],
-    [-7.9, 3.2, .75, false], [-7.8, 5.2, .6, true],
-    [-3.4, 8.1, .6, false], [.2, 8.7, .55, true], [2.9, 8.1, .55, false], [7.9, 5.6, .72, false],
-    [8.2, 2.2, .68, true], [8.4, -.8, .72, false], [7.2, -4.6, .95, true], [3.8, -6.4, .88, false],
-    [-.8, -6.5, .9, true], [-3.2, -5.6, .8, false], [-6.0, -2.0, .82, true], [5.9, 4.1, .62, false],
+    [-10.8, -4.8, 1.0, false], [-9.4, -7.8, .85, true],
+    [-8.0, 9.8, .65, false], [-12.0, 3.2, .72, false],
+    [-5.4, 11.6, .6, true], [-1.0, 12.7, .55, true], [3.2, 12.4, .55, false], [7.8, 11.0, .68, false],
+    [9.6, 8.2, .62, true], [12.3, 4.2, .68, true], [12.0, -2.2, .72, false], [8.6, -8.6, .95, true],
+    [2.6, -12.4, .88, false], [-3.2, -12.2, .9, true], [-11.8, -1.2, .82, true], [6.8, 9.8, .5, false],
   ];
   for (let i = 0; i < BUSHES.length; i++) {
     const [x, z, s, blossom] = BUSHES[i];
     const bush = buildBush(s, blossom); bush.position.set(x, groundHeightAtSafe(x, z), z); bush.rotation.y = i * 1.3; scene.add(bush);
   }
   const ROCKS = [
-    [-5.2, 4.2, .8], [6.4, -2.7, .7], [6.4, 1.0, .6], [-3.4, 5.4, .7], [2.0, -5.2, .75], [-7.1, 2.9, .65], [7.3, 4.3, .55], [.2, 4.9, .6],
+    [-9.8, 0.0, .8], [10.2, -1.4, .7], [6.6, 2.4, .6], [-7.2, 10.0, .7], [-1.6, -9.6, .75], [5.8, 5.4, .55], [1.0, 10.2, .55], [-2.0, -7.0, .6],
   ];
   for (let i = 0; i < ROCKS.length; i++) {
     const [x, z, s] = ROCKS[i];
@@ -2007,7 +2009,7 @@ export function buildWorld(scene){
   for(const t of TREES) groundBlob(t.x,t.z,2.5*treeScale(t),2.5*treeScale(t),.24);
   for(const t of EXTRA_TREES) groundBlob(t.x,t.z,2.5*treeScale(t),2.5*treeScale(t),.22);
   groundBlob(WHEEL.x,WHEEL.z,2.1,1.5,.3,WHEEL.rot);
-  groundBlob(CAMPFIRE.x,CAMPFIRE.z,2.6,2.6,.26);
+  groundBlob(CAMPFIRE.x,CAMPFIRE.z,4.8,4.8,.26);
   groundBlob(TABLE.x,TABLE.z,3.0,3.0,.28);
   groundBlob(GIFTS.x,GIFTS.z,1.7,1.5,.26);
   groundBlob(MAILBOX.x,MAILBOX.z,.95,.8,.3);

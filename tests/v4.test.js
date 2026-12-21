@@ -5,7 +5,7 @@ import {
   clockPart, clockTimeOfDay, reachedMinute, isSleepTime, gameDateFor, startDateKey, gameDayLabel,
 } from '../clock.js';
 import {
-  FRIEND_SPOTS, WANDER_SPOTS, WALK_R, HOME, RUG, RUG_Y, GROUND_Y, CAKE_Y, TABLE,
+  FRIEND_SPOTS, WANDER_SPOTS, WALK_R, ISLAND_R, HOME, RUG, RUG_Y, GROUND_Y, CAKE_Y, TABLE,
   DECOR_LANTERNS, DECOR_FLOWERBEDS, FORAGE_SPOTS, groundHeightAt, hitsSolid, validateLayout, pathStones,
 } from '../layout.js';
 import {
@@ -177,7 +177,7 @@ describe('layout (spacious diorama without intersections)', () => {
     expect(DECOR_LANTERNS.length).toBe(4);
     expect(DECOR_FLOWERBEDS.length).toBe(4);
     for (const d of [...DECOR_LANTERNS, ...DECOR_FLOWERBEDS]) {
-      expect(Math.hypot(d.x, d.z)).toBeLessThan(9.3);
+      expect(Math.hypot(d.x, d.z)).toBeLessThan(ISLAND_R);
       expect(hitsSolid(d.x, d.z, 0)).toBe(false);
     }
   });
