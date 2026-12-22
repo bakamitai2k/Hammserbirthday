@@ -1840,7 +1840,7 @@ function buildGroundDeco(){
     if (Math.hypot(x,z+3.1)<1.45) continue;                          // table
     if (Math.hypot(x-3.4,z-.9)<1.05) continue;                       // wheel
     if (Math.hypot(x-2.55,z-2.55)<0.95) continue;                    // gifts
-    if (Math.hypot(x-2.52,z-.28)<0.75) continue;                     // mailbox
+    if (Math.hypot(x-MAILBOX.x,z-MAILBOX.z)<0.9) continue;             // mailbox
     const t=new THREE.Group();
     const n=2+((i*7)%3);
     for(let k=0;k<n;k++){
@@ -2024,7 +2024,7 @@ export function buildWorld(scene){
   W.drift=new SeasonDrift(scene);
   W.puddles=buildPuddles(scene);
 
-  // mailbox by the rug
+  // mailbox beside the cottage approach
   W.mailbox=buildMailbox();W.mailbox.position.set(MAILBOX.x,GROUND_Y,MAILBOX.z);W.mailbox.rotation.y=MAILBOX.rot;W.mailbox.scale.setScalar(1.15);scene.add(W.mailbox);
 
   // critters

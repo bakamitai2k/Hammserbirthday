@@ -210,15 +210,6 @@ scene.add(sun);
 const fill = new THREE.DirectionalLight(0xcfe4ff, .5); fill.position.set(-6, 5, -4); scene.add(fill);
 // pastel rim light from behind: separates hammy and props from the background
 const rim = new THREE.DirectionalLight(0xffd9ea, .42); rim.position.set(-7, 5, -6); scene.add(rim);
-// soft sun shaft plane
-(() => {
-  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 0, 256, 256); g.addColorStop(0, 'rgba(255,240,200,.32)'); g.addColorStop(.5, 'rgba(255,230,190,.1)'); g.addColorStop(1, 'rgba(255,230,190,0)');
-  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, opacity: .35 }));
-  m.position.set(4, 8, -3); m.rotation.set(-1.1, .5, .3); m.renderOrder = -1; scene.add(m);
-})();
-
 // world + hamster + fx
 const W = buildWorld(scene);
 const hammy = buildHamster(); hammy.root.position.copy(HOME); hammy.root.scale.setScalar(.8); hammy.root.rotation.y = .4; scene.add(hammy.root);

@@ -353,11 +353,12 @@ export function mailLines(ctx, rnd, birthdayLetter) {
     `Сегодня в почтовом ящике для тебя особенное письмо! 💌`,
     `Там, в ящике, письмо… Оно от меня, с днём рождения! 🎂`,
   ];
-  return L('mail', [
+  // always an array: callers pick [0] just like the birthday variant
+  return [L('mail', [
     `Загляни в почтовый ящик — там для тебя подарочек! 📮`,
     `Я положил(а) тебе кое-что в почтовый ящик 📮`,
     `В ящике сюрприз! Тебе понравится! ✉️`,
-  ], rnd);
+  ], rnd)];
 }
 export function starGameLine(score, rnd) {
   if (score >= 15) return `Невероятно! Ты поймал(а) ${score} звёздочек! Ты — настоящий звездочёт! 🌟`;

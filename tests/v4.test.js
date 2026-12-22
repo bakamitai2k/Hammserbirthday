@@ -6,7 +6,8 @@ import {
 } from '../clock.js';
 import {
   FRIEND_SPOTS, WANDER_SPOTS, WALK_R, ISLAND_R, HOME, RUG, RUG_Y, GROUND_Y, CAKE_Y, TABLE,
-  DECOR_LANTERNS, DECOR_FLOWERBEDS, FORAGE_SPOTS, groundHeightAt, hitsSolid, validateLayout, pathStones,
+  DECOR_LANTERNS, DECOR_FLOWERBEDS, FORAGE_SPOTS, LANTERNS, MAILBOX, HOUSE, SOLIDS,
+  groundHeightAt, hitsSolid, validateLayout, pathStones,
 } from '../layout.js';
 import {
   BODY, HEAD, FEET, FEET_Y, EYES, MUZZLE, NOSE, MOUTH, CHEEKS, BLUSH, EARS, PAWS, TAIL,
@@ -171,6 +172,18 @@ describe('layout (spacious diorama without intersections)', () => {
     }
     for (const p of pathStones()) expect(hitsSolid(p.x, p.z, 0)).toBe(false);
     expect(pathStones().length).toBeGreaterThan(20);
+  });
+
+  test('lanterns line the approaches without close pairs, mailbox is by the cottage', () => {
+    expect(LANTERNS.length).toBe(6);
+    for (let i = 0; i < LANTERNS.length; i++) {
+      for (let j = i + 1; j < LANTERNS.length; j++) {
+        expect(Math.hypot(LANTERNS[i].x - LANTERNS[j].x, LANTERNS[i].z - LANTERNS[j].z)).toBeGreaterThan(1.5);
+      }
+      expect(SOLIDS.some(s => s.kind !== 'lantern' && Math.hypot(s.x - LANTERNS[i].x, s.z - LANTERNS[i].z) < s.r)).toBe(false);
+    }
+    expect(Math.hypot(MAILBOX.x - HOUSE.x, MAILBOX.z - HOUSE.z)).toBeLessThan(4);
+    expect(hitsSolid(MAILBOX.x, MAILBOX.z, 0)).toBe(true);
   });
 
   test('decor slots exist for the decor shop (4 + 4)', () => {

@@ -310,6 +310,9 @@ describe('dialogue', () => {
       expect(/4|16 декабря|праздник/.test(l)).toBe(true);
     }
     expect(D.mailLines(baseCtx(), seeded, true).join(' ')).toContain('письмо');
+    const mail = D.mailLines(baseCtx(), () => 0, false);
+    expect(Array.isArray(mail)).toBe(true);
+    expect(mail[0].length).toBeGreaterThan(10); // never a single letter like «В»
     expect(D.lowStatLine('food', seeded)).toBeTruthy();
   });
   test('fresh picker avoids repeats', () => {

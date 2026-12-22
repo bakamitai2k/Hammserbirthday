@@ -15,8 +15,18 @@ export const ZONES = [
   { id: 'pond',    kind: 'pond',    x:  7.2, z: -2.7, r: 2.25, label: 'Пруд и мостик' },
   { id: 'wheel',   kind: 'wheel',   x:  6.8, z:  2.2, r: 1.2,  label: 'Колесо' },
   { id: 'campfire', kind: 'campfire', x: -8.2, z: 2.2, r: 2.35, label: 'Костёр' },
-  { id: 'mailbox', kind: 'mailbox', x:  3.85, z: 2.65, r: 0.45, label: 'Почтовый ящик' },
+  { id: 'mailbox', kind: 'mailbox', x: -4.25, z: -2.1, r: 0.45, label: 'Почтовый ящик' },
   { id: 'gifts',   kind: 'gifts',   x: -1.0,  z: -6.4,  r: 0.65, label: 'Подарки' },
+];
+
+// one lamp post beside the approach to each landmark (built-in island lighting)
+export const LANTERNS = [
+  { x: -3.55, z: -4.15 }, // by the cottage path and mailbox
+  { x: -1.75, z:  4.85 }, // by the garden path
+  { x:  2.65, z: -3.35 }, // by the table / treats path
+  { x:  4.45, z: -2.95 }, // by the pond path
+  { x: -4.95, z:  2.15 }, // by the campfire path
+  { x:  4.65, z:  2.55 }, // by the wheel path
 ];
 
 export const SOLIDS = [
@@ -26,11 +36,7 @@ export const SOLIDS = [
   { id: 'tree3', kind: 'tree', x: -7.6,  z:  8.4, r: 0.9 },
   { id: 'tree4', kind: 'tree', x: -7.8,  z: -8.8, r: 0.8 },
   { id: 'tree5', kind: 'tree', x: 11.2,  z:  1.6, r: 0.8 },
-  { id: 'lantern1', kind: 'lantern', x: -1.4, z: -3.0, r: 0.18 },
-  { id: 'lantern2', kind: 'lantern', x:  3.05, z: -1.0, r: 0.18 },
-  { id: 'lantern3', kind: 'lantern', x: -3.1, z:  1.6, r: 0.18 },
-  { id: 'lantern4', kind: 'lantern', x:  1.4, z:  4.4, r: 0.18 },
-  { id: 'lantern5', kind: 'lantern', x: -0.7, z: -3.6, r: 0.18 },
+  ...LANTERNS.map((p, i) => ({ id: `lantern${i + 1}`, kind: 'lantern', x: p.x, z: p.z, r: 0.18 })),
 ];
 
 export const HOME = { x: 0, z: 0.75, y: RUG_Y };
@@ -48,7 +54,7 @@ export const CAMPFIRE_SEATS = Array.from({ length: 6 }, (_, i) => {
   const a = -Math.PI + (i + 0.5) * Math.PI / 3;
   return { angle: a, x: CAMPFIRE.x + Math.cos(a) * 1.9, z: CAMPFIRE.z + Math.sin(a) * 1.9 };
 });
-export const MAILBOX = { x: 3.85, y: GROUND_Y, z: 2.65, rot: -0.72 };
+export const MAILBOX = { x: -4.25, y: GROUND_Y, z: -2.1, rot: 0.72 };
 export const GIFTS = { x: -1.0, y: GROUND_Y, z: -6.4 };
 
 export const TREES = [
@@ -57,11 +63,6 @@ export const TREES = [
   { id: 'tree3', x: -7.6,  z:  8.4, y: GROUND_Y, scale: 1.0,  variant: 'blossom' },
   { id: 'tree4', x: -7.8,  z: -8.8, y: GROUND_Y, scale: .95,  variant: 'round' },
   { id: 'tree5', x: 11.2,  z:  1.6, y: GROUND_Y, scale: .95,  variant: 'pine' },
-];
-
-export const LANTERNS = [
-  { x: -1.4, z: -3.0 }, { x: 3.05, z: -1.0 }, { x: -3.1, z: 1.6 },
-  { x: 1.4, z: 4.4 }, { x: -0.7, z: -3.6 },
 ];
 
 // extra lanterns bought in the decor shop (up to 4)
@@ -105,7 +106,6 @@ export const PATH_CURVES = [
   { to: 'garden',  pts: [[-1.33,  2.24], [-2.05,  3.80], [-3.00,  5.15]] },
   { to: 'table',   pts: [[ 0.98, -2.45], [ 1.55, -3.55], [ 1.98, -4.45]] },
   { to: 'pond',    pts: [[ 2.43, -0.91], [ 3.75, -1.40], [ 4.95, -1.90]] },
-  { to: 'mailbox', pts: [[ 2.20,  1.38], [ 2.85,  1.90], [ 3.50,  2.25]] },
   { to: 'campfire', pts: [[-2.51, 0.70], [-4.25, 1.00], [-5.90, 1.58]] },
   { to: 'wheel',   pts: [[ 2.47,  0.80], [ 4.10,  1.30], [ 5.55,  1.75]] },
 ];
@@ -144,7 +144,7 @@ export const WANDER_SPOTS = [
   { x: 0.0, z: 0.75 }, { x: 1.8, z: 0.2 }, { x: -1.8, z: 1.2 }, { x: 2.4, z: 0.0 },
   { x: -2.0, z: 0.6 }, { x: -1.55, z: 1.72 }, { x: 0.8, z: 2.2 }, { x: -3.4, z: 1.1 },
   { x: 3.2, z: 0.2 }, { x: -2.6, z: 0.4 }, { x: 0.6, z: -1.75 }, { x: -0.4, z: -2.2 },
-  { x: 3.9, z: 1.5 }, { x: -2.9, z: 3.5 }, { x: 4.4, z: -2.6 }, { x: -4.3, z: -2.6 },
+  { x: 3.9, z: 1.5 }, { x: -2.9, z: 3.5 }, { x: 4.5, z: -2.25 }, { x: -4.95, z: -2.15 },
   { x: 1.0, z: -3.2 },
 ];
 
