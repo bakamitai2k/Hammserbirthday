@@ -143,6 +143,52 @@ function sandTexture() {
   }
   _sandTex = makeTex(c, 1, 1); return _sandTex;
 }
+// soft, opaque winter snow cover with pale blue hollows and tiny sparkles
+let _snowTex = null;
+function snowTexture() {
+  if (_snowTex) return _snowTex;
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
+  const rnd = seededRng(20260101);
+  x.fillStyle = '#eef5fd'; x.fillRect(0, 0, S, S);
+  const wrap = (px, py, r, fn) => {
+    for (let ox = -S; ox <= S; ox += S) for (let oy = -S; oy <= S; oy += S) {
+      const cx = px + ox, cy = py + oy;
+      if (cx + r < 0 || cx - r > S || cy + r < 0 || cy - r > S) continue;
+      fn(cx, cy);
+    }
+  };
+  // broad wind-swept hollows and bright snow pillows
+  for (let i = 0; i < 46; i++) {
+    const px = rnd() * S, py = rnd() * S, r = 42 + rnd() * 92;
+    const col = rnd() < .52 ? '207,224,243' : '255,255,255';
+    const a = (.15 + rnd() * .16).toFixed(3);
+    wrap(px, py, r, (cx, cy) => {
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(.65, `rgba(${col},${+a * .45})`); g.addColorStop(1, `rgba(${col},0)`);
+      x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+    });
+  }
+  // thin wind ripples
+  for (let i = 0; i < 24; i++) {
+    const py = rnd() * S, px = rnd() * S, len = 40 + rnd() * 90;
+    wrap(px, py, len, (cx, cy) => {
+      x.strokeStyle = 'rgba(190,211,235,.22)'; x.lineWidth = 2 + rnd() * 2; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(cx - len / 2, cy); x.bezierCurveTo(cx - len / 6, cy - 5, cx + len / 6, cy + 5, cx + len / 2, cy); x.stroke();
+    });
+  }
+  // crisp little sparkles catching the light
+  for (let i = 0; i < 210; i++) {
+    const px = rnd() * S, py = rnd() * S, r = .8 + rnd() * 1.6;
+    const bright = rnd() < .35;
+    wrap(px, py, 4, (cx, cy) => {
+      x.fillStyle = bright ? 'rgba(255,255,255,.95)' : 'rgba(210,228,247,.7)';
+      x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+      if (bright) { x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = .8; x.beginPath(); x.moveTo(cx - 3.5, cy); x.lineTo(cx + 3.5, cy); x.moveTo(cx, cy - 3.5); x.lineTo(cx, cy + 3.5); x.stroke(); }
+    });
+  }
+  _snowTex = makeTex(c, 5, 5); return _snowTex;
+}
 
 // ---------- organic wavy island outline + layered clay strata ----------
 const ISLAND_RV = ISLAND_R + 0.25; // visual radius slightly wider than the logical walk radius
@@ -259,8 +305,15 @@ function buildGround(){
   // ---- layered pastel diorama island: lush grass top + clay/earth strata ----
   const grassTop = groundDisc(1.0, GROUND_Y + 0.004, new THREE.MeshStandardMaterial({ map: grassTexture(), color: 0xffffff, roughness: 1, envMapIntensity: .3 }));
   g.add(grassTop);
-  // rounded grass lip
-  g.add(blobBand(GROUND_Y + 0.004, GROUND_Y - 0.40, 1.0, M(0x5eb552, { rough: 1 }), { bulge: 1.012, rows: 4 }));
+  // rounded grass lip (hidden in winter)
+  const grassLip = blobBand(GROUND_Y + 0.004, GROUND_Y - 0.40, 1.0, M(0x5eb552, { rough: 1 }), { bulge: 1.012, rows: 4 });
+  g.add(grassLip);
+  // opaque winter snow blanket: covers the whole lawn, sits under paths, rug and props
+  const snowTop = groundDisc(1.002, GROUND_Y + 0.006, new THREE.MeshStandardMaterial({ map: snowTexture(), color: 0xffffff, roughness: .94, envMapIntensity: .28 }));
+  snowTop.receiveShadow = true; snowTop.visible = false; g.add(snowTop);
+  const snowLip = blobBand(GROUND_Y + 0.006, GROUND_Y - 0.40, 1.003, M(0xdce8f6, { rough: .95 }), { bulge: 1.012, rows: 4 });
+  snowLip.visible = false; g.add(snowLip);
+  g.userData = { grassTop, grassLip, snowTop, snowLip };
   // earthy strata: warm terracotta, cream clay, deep umber base.
   // Each layer starts at the exact radius where the previous one ends, so there are no gaps/holes.
   g.add(blobBand(GROUND_Y - 0.40, GROUND_Y - 0.90, 1.0, M(0xc98a5c, { rough: 1 }), { bulge: 1.032, rows: 5, kBot: 0.95 }));
@@ -513,6 +566,7 @@ function buildFlower(color=PAL.pink){
 
 function buildTree(variant='round'){
   const g=new THREE.Group();
+  const foliage = []; g.userData.foliage = foliage;
   // tapered trunk with a root flare
   const trunk=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.15,.23,1.0,12),M(0xa86f45,{rough:.95})));
   trunk.position.y=.5; g.add(trunk);
@@ -523,13 +577,17 @@ function buildTree(variant='round'){
   }
   if(variant==='pine'){
     const cols=[0x4fae5c,0x5bbc66,0x4aa456,0x69c773];
+    const roles=['base','light','base','dark'];
     for(let i=0;i<4;i++){
-      const cone=shadow(new THREE.Mesh(new THREE.ConeGeometry(.78-i*.16,1.02,14),M(cols[i],{rough:1})));
+      const mat=M(cols[i],{rough:1});
+      const cone=shadow(new THREE.Mesh(new THREE.ConeGeometry(.78-i*.16,1.02,14),mat));
       cone.position.y=1.0+i*.52; g.add(cone);
+      foliage.push({ mesh: cone, kind: 'pine', role: roles[i] });
     }
     return g;
   }
   const blossom=variant==='blossom';
+  const kind = blossom ? 'blossom' : 'green';
   const baseCol=blossom?0xffb7cf:0x63c355;
   const lightCol=blossom?0xffcfe0:0x8adc70;
   const darkCol=blossom?0xf59fbd:0x4fae49;
@@ -542,11 +600,13 @@ function buildTree(variant='round'){
     const col=tone===1?lightCol:(tone===2?darkCol:baseCol);
     const b=shadow(new THREE.Mesh(new THREE.SphereGeometry(r,18,14),M(col,{rough:.95})));
     b.position.set(x,y,z); g.add(b);
+    foliage.push({ mesh: b, kind, role: tone === 1 ? 'light' : (tone === 2 ? 'dark' : 'base') });
   }
   // sunlit highlights on the upper-left of the canopy
   for(const [x,y,z,r] of [[-.22,2.12,.06,.24],[.18,1.72,.5,.2],[-.32,1.66,.34,.18]]){
     const hi=new THREE.Mesh(new THREE.SphereGeometry(r,12,10),M(blossom?0xffe3ee:0xa9e98c,{rough:.9}));
     hi.position.set(x,y,z); g.add(hi);
+    foliage.push({ mesh: hi, kind, role: 'hi' });
   }
   // blossom petals / little fruit dots
   const dotCols=blossom?[0xffe6f0,0xffffff,0xffd1e2]:[0xfff0c2,0xffc3d6,0xffe3a0];
@@ -554,7 +614,7 @@ function buildTree(variant='round'){
     const a=i/10*6.28+((i*3)%5)*.3, el=((i*7)%10)/10*1.4-.2;
     const d=new THREE.Mesh(new THREE.SphereGeometry(.055+((i*5)%3)*.018,8,6),M(dotCols[i%3],{rough:.8,env:.8}));
     d.position.set(Math.cos(a)*Math.cos(el)*.68, 1.48+Math.sin(el)*.62, Math.sin(a)*Math.cos(el)*.62);
-    g.add(d);
+    g.add(d); foliage.push({ mesh: d, kind, role: 'dot' + (i % 3) });
   }
   return g;
 }
@@ -605,16 +665,22 @@ export function buildFreeProp(type){
 // ---------- lush shrubs & boulders (island dressing) ----------
 function buildBush(scale = 1, blossom = false) {
   const g = new THREE.Group();
+  const kind = blossom ? 'blossom' : 'green';
+  const foliage = [], blossoms = [];
+  g.userData.foliage = foliage; g.userData.blossoms = blossoms;
   const cols = blossom ? [0xffc2d8, 0xffd5e4, 0xf7adc8] : [0x66c255, 0x7bd266, 0x55b349];
+  const roles = ['base', 'light', 'dark'];
   const blobs = [[0, .3, 0, .38], [.3, .24, .1, .26], [-.28, .25, -.08, .27], [.05, .5, .04, .28], [-.12, .36, .24, .22]];
   blobs.forEach(([x, y, z, r], i) => {
     const b = shadow(new THREE.Mesh(new THREE.SphereGeometry(r, 14, 11), M(cols[i % 3], { rough: 1 })));
     b.scale.y = .82; b.position.set(x, y, z); g.add(b);
+    foliage.push({ mesh: b, kind, role: roles[i % 3] });
   });
   for (let i = 0; i < 6; i++) {
     const a = i / 6 * Math.PI * 2 + .4;
     const f = buildFlower(blossom ? [0xffffff, 0xffe3ee, 0xfff0c2][i % 3] : [PAL.pink, PAL.yellow, 0xffffff][i % 3]);
     f.position.set(Math.cos(a) * .34, .42 + (i % 2) * .1, Math.sin(a) * .3); f.scale.setScalar(.9); g.add(f);
+    blossoms.push(f);
   }
   g.scale.setScalar(scale);
   return g;
@@ -700,7 +766,25 @@ function buildForageNode(item) {
       blade.position.set(Math.cos(a) * .10, .065, Math.sin(a) * .10); blade.rotation.z = Math.cos(a) * .35; blade.rotation.x = Math.sin(a) * .35; g.add(blade);
     }
   }
+  g.userData.forage = true;
   return g;
+}
+// seasonal re-tint for wild forageables (green leaves turn frosty in winter and warm in autumn;
+// berries, mushroom caps and stems keep their colours so the nodes still read as useful)
+const FORAGE_TINT = {
+  autumn: { 0x4fae57: 0xc98a3a, 0x63c465: 0xe0a64a, 0x3f9a4f: 0xa86e2e, 0x7ad37a: 0xf0c060, 0x46b866: 0xc9963f, 0x62cc7a: 0xe6b052, 0x5eb552: 0xb37c33, 0x7dd17a: 0xdaa54a },
+  winter: { 0x4fae57: 0x7a9a94, 0x63c465: 0x94b4ac, 0x3f9a4f: 0x648680, 0x7ad37a: 0xb7d4cd, 0x46b866: 0x86a8a0, 0x62cc7a: 0xa8c8c0, 0x5eb552: 0x7a9a94, 0x7dd17a: 0xb7d4cd },
+};
+function paintForage(root, season) {
+  const map = FORAGE_TINT[season] || null;
+  root.traverse(o => {
+    const m = o.material;
+    if (!m || !m.color) return;
+    if (m.userData.baseForageHex == null) m.userData.baseForageHex = m.color.getHex();
+    const base = m.userData.baseForageHex;
+    const next = map && map[base] != null ? map[base] : base;
+    m.color.setHex(next);
+  });
 }
 
 // ---------- meadow friends (chibi v4: big glossy eyes, round heads, tiny outfits) ----------
@@ -1399,6 +1483,7 @@ export class Confetti{
     this.cursor=0;
   }
   burst(origin,{spread=4,up=5,n=90,life=2.6}={}){
+    if(this.reduced)return; // prefers-reduced-motion: skip particle burst
     for(let k=0;k<n;k++){const i=this.cursor=(this.cursor+1)%this.count;
       this.posA[i*3]=origin.x+(Math.random()-.5)*.3;this.posA[i*3+1]=origin.y+(Math.random()-.5)*.3;this.posA[i*3+2]=origin.z+(Math.random()-.5)*.3;
       const a=Math.random()*6.28,r=Math.random()*spread;
@@ -1421,10 +1506,10 @@ export class EmojiRain{
       return new THREE.CanvasTexture(c);};
     this.texs={heart:mk('💗'),star:mk('⭐'),note:mk('🎵'),spark:mk('✨'),smoke:mk('💨')};
   }
-  pop(type,pos,count=6){for(let i=0;i<count;i++){
+  pop(type,pos,count=6){if(this.reduced)count=Math.min(count,1);for(let i=0;i<count;i++){
     const s=new THREE.Sprite(new THREE.SpriteMaterial({map:this.texs[type],transparent:true,depthWrite:false}));
-    s.position.copy(pos).add(new THREE.Vector3((Math.random()-.5)*.8,(Math.random())*.4,(Math.random()-.5)*.8));
-    s.userData={vy:.9+Math.random()*.8,vx:(Math.random()-.5)*.6,life:1.6+Math.random(),s0:.4+Math.random()*.35};
+    s.position.copy(pos).add(this.reduced?new THREE.Vector3(0,.3,0):new THREE.Vector3((Math.random()-.5)*.8,(Math.random())*.4,(Math.random()-.5)*.8));
+    s.userData={vy:this.reduced?.15:.9+Math.random()*.8,vx:this.reduced?0:(Math.random()-.5)*.6,life:1.6+Math.random(),s0:this.reduced?.28:.4+Math.random()*.35};
     this.scene.add(s);this.items.push(s);}}
   update(dt){for(let i=this.items.length-1;i>=0;i--){const s=this.items[i],u=s.userData;
     u.life-=dt;if(u.life<=0){this.scene.remove(s);s.material.dispose();this.items.splice(i,1);continue;}
@@ -1718,21 +1803,35 @@ export class WeatherFX {
         spd[i] = .7 + Math.random() * .6;
       }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      const mat = new THREE.PointsMaterial({ size, color, map, transparent: true, opacity, depthWrite: false });
+      const mat = new THREE.PointsMaterial({ size, color, map, transparent: true, opacity, depthWrite: false, alphaTest: map ? .02 : 0 });
       const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
       return { pts, pos, spd, count, target: 0, opacity };
     };
-    this.rain = mk(680, .105, 0xaed9f7, null, 0);
-    this.snow = mk(420, .17, 0xffffff, (() => {
-      const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
-      const g = x.createRadialGradient(16, 16, 1, 16, 16, 15); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.6, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      x.fillStyle = g; x.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c);
-    })(), 0);
-    this.rain.pts.material.blending = THREE.NormalBlending;
+    const rainTex = (() => {
+      const c = document.createElement('canvas'); c.width = 16; c.height = 64; const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, 64);
+      g.addColorStop(0, 'rgba(190,226,250,0)'); g.addColorStop(.25, 'rgba(210,238,255,.85)');
+      g.addColorStop(.8, 'rgba(168,214,246,.95)'); g.addColorStop(1, 'rgba(168,214,246,0)');
+      x.strokeStyle = g; x.lineWidth = 3.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(8, 4); x.lineTo(8, 60); x.stroke();
+      return new THREE.CanvasTexture(c);
+    })();
+    const snowTex = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+      const g = x.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.55, 'rgba(250,253,255,.96)');
+      g.addColorStop(.8, 'rgba(190,216,245,.7)'); g.addColorStop(1, 'rgba(190,216,245,0)');
+      x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    })();
+    // two snow layers: near large flakes + distant fine flakes, both readable on a pale sky
+    this.rain = mk(720, .44, 0xd8efff, rainTex, 0);
+    this.snow = mk(560, .36, 0xffffff, snowTex, 0);
+    this.snowFar = mk(380, .22, 0xdcebff, snowTex, 0);
+    this.systems = [this.rain, this.snow, this.snowFar];
   }
   // deterministic re-seed for visual regression screenshots
   reset() {
-    for (const sys of [this.rain, this.snow]) {
+    for (const sys of this.systems) {
       sys.target = 0; sys.pts.material.opacity = 0;
       const p = sys.pos;
       for (let i = 0; i < sys.count; i++) {
@@ -1744,25 +1843,33 @@ export class WeatherFX {
     }
     this.type = 'sunny';
   }
-  setWeather(type) {
+  setWeather(type, season = 'spring') {
     this.type = type;
-    this.rain.target = type === 'rain' ? .86 : 0;
-    this.snow.target = type === 'snow' ? 1 : 0;
+    this.rain.target = type === 'rain' ? .9 : 0;
+    // winter keeps a light flurry even on clear/cloudy days so the season reads at once
+    const wintry = season === 'winter' || type === 'snow';
+    const snowTarget = type === 'snow' ? 1 : (wintry ? (type === 'cloudy' ? .62 : .32) : 0);
+    this.snow.target = snowTarget;
+    this.snowFar.target = snowTarget * .85;
   }
   update(dt, time) {
-    for (const sys of [this.rain, this.snow]) {
+    const mdt = this.reduced ? dt * .25 : dt;
+    for (const sys of this.systems) {
       const on = sys.target > 0;
-      sys.pts.material.opacity += (sys.target - sys.pts.material.opacity) * Math.min(1, dt * 2.5);
+      sys.pts.material.opacity += (sys.target - sys.pts.material.opacity) * Math.min(1, mdt * 2.5);
       if (sys.pts.material.opacity < .01) continue;
       const isRain = sys === this.rain;
       const p = sys.pos;
       for (let i = 0; i < sys.count; i++) {
         const k = i * 3, s = sys.spd[i];
         if (isRain) {
-          p[k + 1] -= dt * 13 * s; p[k] -= dt * 2.2; p[k + 2] += dt * .6;
+          p[k + 1] -= mdt * 14.5 * s; p[k] -= mdt * 2.2; p[k + 2] += mdt * .6;
           if (p[k + 1] < .35) { p[k + 1] = 9 + Math.random() * 2; p[k] = (Math.random() - .5) * 15 + 3; p[k + 2] = (Math.random() - .5) * 15; }
         } else {
-          p[k + 1] -= dt * 1.15 * s; p[k] += Math.sin(time * 1.3 + i) * dt * .5; p[k + 2] += Math.cos(time * 1.1 + i * 1.7) * dt * .35;
+          const fall = sys === this.snowFar ? .85 : 1.15;
+          p[k + 1] -= mdt * fall * s;
+          p[k] += (Math.sin(time * 1.3 + i) * .55 + .22) * mdt;
+          p[k + 2] += Math.cos(time * 1.1 + i * 1.7) * .38 * mdt;
           if (p[k + 1] < .4) { p[k + 1] = 9 + Math.random() * 2; p[k] = (Math.random() - .5) * 15; p[k + 2] = (Math.random() - .5) * 15; }
         }
       }
@@ -1980,17 +2087,18 @@ export class SeasonDrift {
   update(dt, time) {
     const cfg = this.cfg[this.season] || this.cfg.spring;
     this.k += (cfg.op - this.k) * Math.min(1, dt * 1.5);
+    const mdt = this.reduced ? dt * .25 : dt, swAmp = this.reduced ? .12 : 1;
     for (const s of this.items) {
       const u = s.userData, vis = this.k * this.day;
       if (vis < .01) { if (s.visible) s.visible = false; continue; }
       s.visible = true;
       const want = this.tex[cfg.keys[u.variant]];
       if (s.material.map !== want) { s.material.map = want; s.material.needsUpdate = true; }
-      u.y -= dt * u.vy * cfg.vy;
+      u.y -= mdt * u.vy * cfg.vy;
       if (u.y < .5) { u.y = 6.2 + Math.random() * 1.0; u.x0 = (Math.random() - .5) * 20; u.z0 = -9.5 + Math.random() * 19.0; }
       const sw = time * u.sw * cfg.sw + u.ph;
-      s.position.set(u.x0 + Math.sin(sw) * .8, u.y, u.z0 + Math.cos(sw * .7) * .55);
-      s.material.rotation = Math.sin(sw) * .9 + Math.sin(time * 2.3 + u.ph) * .3;
+      s.position.set(u.x0 + Math.sin(sw) * .8 * swAmp, u.y, u.z0 + Math.cos(sw * .7) * .55 * swAmp);
+      s.material.rotation = (Math.sin(sw) * .9 + Math.sin(time * 2.3 + u.ph) * .3) * swAmp;
       s.material.opacity = Math.min(1, vis * (.65 + .35 * Math.sin(time * 2 + u.ph * 3)));
       s.scale.setScalar(u.size);
     }
@@ -2080,10 +2188,46 @@ function buildSnowman() {
 let _snowMat = null;
 function makeSnowMaterial() {
   if (_snowMat) return _snowMat;
-  _snowMat = new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: .95, emissive: 0x303a52, emissiveIntensity: .12, envMapIntensity: .3 });
+  _snowMat = new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: .92, emissive: 0x26344d, emissiveIntensity: .08, envMapIntensity: .3 });
   return _snowMat;
 }
-function buildSeasonDressing(scene) {
+// Foliage palettes: each tree / bush canopy is retinted with the season, so winter
+// turns the meadow snowy instead of leaving spring blossom and green bushes behind.
+const FOLIAGE_PALETTE = {
+  green: {
+    spring: { base: 0x63c355, light: 0x8adc70, dark: 0x4fae49, hi: 0xa9e98c, dot0: 0xfff0c2, dot1: 0xffc3d6, dot2: 0xffe3a0 },
+    summer: { base: 0x59bd4b, light: 0x7fd96b, dark: 0x44a543, hi: 0x9fe88a, dot0: 0xfff0c2, dot1: 0xffb7cf, dot2: 0xffe08a },
+    autumn: { base: 0xef9c3d, light: 0xffc05a, dark: 0xd97d2f, hi: 0xffdd8a, dot0: 0xc85a32, dot1: 0xffe0a0, dot2: 0xa9442e },
+    winter: { base: 0x86aa9e, light: 0xa9c9bd, dark: 0x71968a, hi: 0xf2f9ff, dot0: 0xd95757, dot1: 0xff9a9a, dot2: 0xffe8ec },
+  },
+  blossom: {
+    spring: { base: 0xffb7cf, light: 0xffcfe0, dark: 0xf59fbd, hi: 0xffe3ee, dot0: 0xffe6f0, dot1: 0xffffff, dot2: 0xffd1e2 },
+    summer: { base: 0x7cc96d, light: 0xa2e08e, dark: 0x65b65e, hi: 0xc7f0ad, dot0: 0xffd1e2, dot1: 0xfff2c4, dot2: 0xffffff },
+    autumn: { base: 0xf07a5c, light: 0xff9f7f, dark: 0xd85f4c, hi: 0xffc2a3, dot0: 0xffdf8a, dot1: 0xc9473a, dot2: 0xfff0d6 },
+    winter: { base: 0xeaf3ff, light: 0xf9fcff, dark: 0xd6e6fa, hi: 0xffffff, dot0: 0xd95757, dot1: 0xffb0b8, dot2: 0xffffff },
+  },
+  pine: {
+    spring: { base: 0x4fae5c, light: 0x5bbc66, dark: 0x4aa456, hi: 0x69c773 },
+    summer: { base: 0x3f9f52, light: 0x54b866, dark: 0x358c48, hi: 0x7acf84 },
+    autumn: { base: 0x678c55, light: 0x7ea262, dark: 0x577a47, hi: 0x97b579 },
+    winter: { base: 0x4a8079, light: 0x5f958e, dark: 0x3d6e68, hi: 0x7aa9a4 },
+  },
+};
+function paintFoliage(root, season) {
+  const list = root?.userData?.foliage;
+  if (Array.isArray(list)) {
+    for (const f of list) {
+      const pal = FOLIAGE_PALETTE[f.kind]?.[season] || FOLIAGE_PALETTE[f.kind]?.spring;
+      if (!pal) continue;
+      const col = pal[f.role];
+      if (col != null && f.mesh?.material?.color) f.mesh.material.color.setHex(col);
+    }
+  }
+  const blossoms = root?.userData?.blossoms;
+  if (Array.isArray(blossoms)) for (const b of blossoms) b.visible = season !== 'winter';
+}
+
+function buildSeasonDressing(scene, W) {
   const rnd = seededRng(20260415);
   const spring = new THREE.Group(), summer = new THREE.Group(), autumn = new THREE.Group(), winter = new THREE.Group();
   const groups = { spring, summer, autumn, winter };
@@ -2151,32 +2295,26 @@ function buildSeasonDressing(scene) {
     autumn.add(pk);
   });
 
-  // winter: soft snow patches, low drifts and two jolly snowmen
-  const patchMat = new THREE.MeshBasicMaterial({ color: 0xf2f8ff, transparent: true, opacity: .74, depthWrite: false, fog: false });
-  for (let i = 0; i < 46; i++) {
-    const spot = pickDressingSpot(rnd, .16, RUG.r + .35, ISLAND_R - .6);
+  // winter: a few plump opaque snowdrifts and two jolly snowmen on the snow blanket
+  const snowMat = makeSnowMaterial();
+  let drifts = 0;
+  for (let i = 0; i < 46 && drifts < 9; i++) {
+    const spot = pickDressingSpot(rnd, .72, RUG.r + 1.1, ISLAND_R - 1.9);
     if (!spot) continue;
-    const patch = new THREE.Mesh(new THREE.CircleGeometry(.5, 14), patchMat);
-    patch.rotation.x = -Math.PI / 2; patch.rotation.z = rnd() * 6.28;
-    patch.scale.set(.8 + rnd() * 1.2, .55 + rnd() * .7, 1);
-    patch.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + .014, spot.z);
-    patch.renderOrder = .8; winter.add(patch);
-  }
-  const driftMat = makeSnowMaterial().clone(); driftMat.transparent = true; driftMat.opacity = .92;
-  for (let i = 0; i < 10; i++) {
-    const spot = pickDressingSpot(rnd, .6, RUG.r + .9, ISLAND_R - 1.6);
-    if (!spot) continue;
-    const drift = new THREE.Mesh(new THREE.SphereGeometry(.44, 12, 8), driftMat);
-    const sc = .7 + rnd() * .7;
-    drift.scale.set(sc * 1.3, .24 * sc, sc);
-    drift.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + .015, spot.z);
-    drift.rotation.y = rnd() * 3.14; winter.add(drift);
+    const drift = new THREE.Mesh(new THREE.SphereGeometry(.55, 16, 12), snowMat);
+    const sc = .72 + rnd() * .58;
+    drift.scale.set(sc * 1.55, sc * .3, sc);
+    drift.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + .012, spot.z);
+    drift.rotation.y = rnd() * 3.14;
+    drift.castShadow = true; drift.receiveShadow = true;
+    winter.add(drift); drifts++;
   }
   let snowmen = 0;
-  for (let i = 0; i < 24 && snowmen < 2; i++) {
-    const spot = pickDressingSpot(rnd, .72, RUG.r + 1.4, ISLAND_R - 2.0);
+  for (let i = 0; i < 30 && snowmen < 2; i++) {
+    const spot = pickDressingSpot(rnd, .85, RUG.r + 1.7, ISLAND_R - 2.2);
     if (!spot) continue;
     const sm = buildSnowman();
+    sm.scale.setScalar(1.28);
     sm.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z), spot.z);
     sm.rotation.y = Math.atan2(13.4 - spot.x, 15.4 - spot.z);
     winter.add(sm); snowmen++;
@@ -2184,14 +2322,33 @@ function buildSeasonDressing(scene) {
 
   for (const g of [spring, summer, autumn, winter]) { g.visible = false; scene.add(g); }
   let season = 'spring';
+  const applySeasonLook = (next) => {
+    const winterNow = next === 'winter';
+    const ground = W?.ground?.userData;
+    if (ground) {
+      if (ground.grassTop) ground.grassTop.visible = !winterNow;
+      if (ground.grassLip) ground.grassLip.visible = !winterNow;
+      if (ground.snowTop) ground.snowTop.visible = winterNow;
+      if (ground.snowLip) ground.snowLip.visible = winterNow;
+    }
+    if (W?.groundGreens) for (const o of W.groundGreens) o.visible = !winterNow;
+    for (const root of (W?.foliageRoots || [])) paintFoliage(root, next);
+    for (const root of (W?.forageRoots || [])) paintForage(root, next);
+    for (const g of (W?.freeGroup?.children || [])) {
+      paintFoliage(g, next);
+      if (g.userData?.forage) paintForage(g, next);
+    }
+  };
   const api = {
     groups, swayers,
     setSeason(next) {
       if (!groups[next]) next = 'spring';
       season = next;
       for (const k of Object.keys(groups)) groups[k].visible = k === season;
+      applySeasonLook(season);
       return season;
     },
+    paint(root) { paintFoliage(root, season); },
     getSeason() { return season; },
     counts() { return { spring: spring.children.length, summer: summer.children.length, autumn: autumn.children.length, winter: winter.children.length }; },
     update(time, dt) {
@@ -2264,7 +2421,7 @@ function buildCampSteam(scene) {
 export function buildWorldExtras(scene, W) {
   if (!W || W._extrasBuilt) return W;
   W._extrasBuilt = true;
-  W.seasonDressing = buildSeasonDressing(scene);
+  W.seasonDressing = buildSeasonDressing(scene, W);
   W.rainbow = buildRainbow(); scene.add(W.rainbow);
   W.ripples = buildPuddleRipples(scene);
   W.campSteam = buildCampSteam(scene);
@@ -2273,9 +2430,9 @@ export function buildWorldExtras(scene, W) {
 
 // ---------- assemble world ----------
 export function buildWorld(scene){
-  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],freeGroup:null,freeLanterns:[],forageNodes:[],winGlows:[],_party:false,_ending:false,_rainy:false,hammyPos:null,
-    seasonDressing:null,rainbow:null,ripples:[],campSteam:null,_rainbow:false,_rainbowK:0,_steamK:0,_rainK:0,_rippleK:0,_extrasBuilt:false};
-  scene.add(buildGround());
+  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],freeGroup:null,freeLanterns:[],forageNodes:[],forageRoots:[],winGlows:[],_party:false,_ending:false,_rainy:false,hammyPos:null,
+    ground:null,groundGreens:[],foliageRoots:[],seasonDressing:null,rainbow:null,ripples:[],campSteam:null,_rainbow:false,_rainbowK:0,_steamK:0,_rainK:0,_rippleK:0,_extrasBuilt:false};
+  W.ground = buildGround(); scene.add(W.ground);
 
   // ---- houses (classic + strawberry, switchable) ----
   W.houseClassic=buildHouse();
@@ -2297,7 +2454,7 @@ export function buildWorld(scene){
   const treeScale = t => (t.scale || 1) * 1.16;
   for(const t of TREES){
     const tr=buildTree(t.variant); const s=treeScale(t);
-    tr.position.set(t.x,GROUND_Y,t.z); tr.scale.setScalar(s); tr.rotation.y=t.id.length*1.3; scene.add(tr);
+    tr.position.set(t.x,GROUND_Y,t.z); tr.scale.setScalar(s); tr.rotation.y=t.id.length*1.3; scene.add(tr); W.foliageRoots.push(tr);
   }
   const EXTRA_TREES = [
     { x: -11.2, z:  6.2, scale: .62, variant: 'round' },
@@ -2311,7 +2468,7 @@ export function buildWorld(scene){
   for (let i = 0; i < EXTRA_TREES.length; i++) {
     const t = EXTRA_TREES[i];
     const tr = buildTree(t.variant); const s = treeScale(t);
-    tr.position.set(t.x, GROUND_Y, t.z); tr.scale.setScalar(s); tr.rotation.y = i * 1.7 + .4; scene.add(tr);
+    tr.position.set(t.x, GROUND_Y, t.z); tr.scale.setScalar(s); tr.rotation.y = i * 1.7 + .4; scene.add(tr); W.foliageRoots.push(tr);
   }
   // lush shrubs and boulders that frame the meadow
   const BUSHES = [
@@ -2323,7 +2480,7 @@ export function buildWorld(scene){
   ];
   for (let i = 0; i < BUSHES.length; i++) {
     const [x, z, s, blossom] = BUSHES[i];
-    const bush = buildBush(s, blossom); bush.position.set(x, groundHeightAtSafe(x, z), z); bush.rotation.y = i * 1.3; scene.add(bush);
+    const bush = buildBush(s, blossom); bush.position.set(x, groundHeightAtSafe(x, z), z); bush.rotation.y = i * 1.3; scene.add(bush); W.foliageRoots.push(bush);
   }
   const ROCKS = [
     [-9.8, 0.0, .8], [10.2, -1.4, .7], [6.6, 2.4, .6], [-7.2, 10.0, .7], [-1.6, -9.6, .75], [5.8, 5.4, .55], [1.0, 10.2, .55], [-2.0, -7.0, .6],
@@ -2375,13 +2532,13 @@ export function buildWorld(scene){
   deco.flowers.forEach((f,i)=>{
     const fl=buildFlower(flCols[f.color%flCols.length]);
     fl.position.set(f.x,groundHeightAtSafe(f.x,f.z),f.z); fl.rotation.y=f.rot; fl.scale.setScalar(f.scale); fl.userData.sway=f.sway;
-    scene.add(fl); W.flowers.push(fl);
+    scene.add(fl); W.flowers.push(fl); W.groundGreens.push(fl);
   });
   const tuftMat=M(0x86cc7d,{rough:1}), tuftMat2=M(0x9adc8c,{rough:1});
   for(const t of deco.tufts){
     for(let k=0;k<t.n;k++){
       const blade=new THREE.Mesh(new THREE.ConeGeometry(.035,.16+.03*k,5),t.tone%2?tuftMat:tuftMat2);
-      blade.position.set(t.x+(k-(t.n-1)/2)*.06,groundHeightAtSafe(t.x,t.z)+.075,t.z+((k*3)%2)*.03); blade.rotation.z=((k%3)-1)*.22; scene.add(blade);
+      blade.position.set(t.x+(k-(t.n-1)/2)*.06,groundHeightAtSafe(t.x,t.z)+.075,t.z+((k*3)%2)*.03); blade.rotation.z=((k%3)-1)*.22; scene.add(blade); W.groundGreens.push(blade);
     }
   }
   const capCols=[0xff9db8,0xf7a8a0,0xffb3c6];
@@ -2390,7 +2547,7 @@ export function buildWorld(scene){
     const stem=shadow(new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,.16,10),M(0xfff2e2,{rough:.9}))); stem.position.y=.08; mg.add(stem);
     const cap=shadow(new THREE.Mesh(new THREE.SphereGeometry(.115,14,10,0,Math.PI*2,0,Math.PI*.55),M(capCols[i%3],{rough:.7}))); cap.position.y=.15; cap.scale.y=.85; mg.add(cap);
     for(const [dx,dz] of [[.04,.06],[-.05,.03],[.01,-.06]]){const d=new THREE.Mesh(new THREE.SphereGeometry(.018,6,5),M(0xfffaf2,{rough:.8}));d.position.set(dx,.222,dz);mg.add(d);}
-    mg.position.set(m.x,groundHeightAtSafe(m.x,m.z),m.z); mg.scale.setScalar(m.scale); scene.add(mg);
+    mg.position.set(m.x,groundHeightAtSafe(m.x,m.z),m.z); mg.scale.setScalar(m.scale); scene.add(mg); W.groundGreens.push(mg);
   });
 
   // wild forageables (berry bushes, clover patches, mushroom clusters) — clickable on the island
@@ -2399,7 +2556,7 @@ export function buildWorld(scene){
     const size=(sp.scale??1)*(sp.item==='clover'?1.45:sp.item==='mushroom'?1.25:1.08);
     node.position.set(sp.x,groundHeightAtSafe(sp.x,sp.z),sp.z); node.rotation.y=sp.rot||0; node.scale.setScalar(size);
     node.userData={...(node.userData||{}),forageId:sp.id,item:sp.item,baseScale:size,phase:(sp.x*1.7+sp.z*2.3)%6.283,hover:false};
-    scene.add(node); W.forageNodes.push(node);
+    scene.add(node); W.forageNodes.push(node); W.forageRoots.push(node);
   }
 
   // lanterns (built-in) — tall enough to read next to the chibi characters
@@ -2529,7 +2686,7 @@ export function updateWorld(W,time,dt){
     }
   }
   // rain puddles + expanding ripple rings
-  if(W.puddles)for(const p of W.puddles){const target=(W._rainy?1:0)*.42;p.material.opacity+=(target-p.material.opacity)*Math.min(1,dt*1.8);p.visible=p.material.opacity>.01;}
+  if(W.puddles)for(const p of W.puddles){const target=(W._rainy?1:0)*.64;p.material.opacity+=(target-p.material.opacity)*Math.min(1,dt*1.8);p.visible=p.material.opacity>.01;}
   if(W.ripples&&W.ripples.length){
     W._rippleK=(W._rippleK||0)+((W._rainy?1:0)-W._rippleK)*Math.min(1,dt*2);
     for(const m of W.ripples){

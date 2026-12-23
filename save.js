@@ -11,6 +11,58 @@ import { normalizeFreeState } from './freeplay.js';
 export const SAVE_KEY = 'hammy-birthday-world-v4';
 export const LEGACY_KEYS = ['hammy-birthday-world-v3'];
 
+// ---------- repeatable reward limits (daily soft caps against grinding) ----------
+export const STAR_DAILY_COIN_CAP = 30;
+export const GIFT_REWARD_FULL = { love: 8, mood: 6 };
+export const GIFT_REWARD_AGAIN = { love: 2, mood: 1 };
+export const PARTY_REWARD = { love: 8, mood: 15, coins: 10 };
+export const PARTY_BIRTHDAY_COINS = 25;
+
+export function normalizeDaily(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const day = v => (typeof v === 'string' && v) ? v : null;
+  return {
+    giftDay: day(d.giftDay), giftCount: Math.max(0, Math.floor(Number(d.giftCount) || 0)),
+    partyDay: day(d.partyDay), partyCount: Math.max(0, Math.floor(Number(d.partyCount) || 0)),
+    starDay: day(d.starDay), starCoins: Math.max(0, Math.floor(Number(d.starCoins) || 0)),
+  };
+}
+const _dailyNorm = new WeakSet();
+function dailyBucket(state) {
+  if (!state || typeof state !== 'object') return normalizeDaily(null);
+  if (!state.daily || typeof state.daily !== 'object') state.daily = normalizeDaily(null);
+  const d = state.daily;
+  if (!_dailyNorm.has(d)) { Object.assign(d, normalizeDaily(d)); _dailyNorm.add(d); }
+  return d;
+}
+// first gift of the day is full, repeats are a small treat
+export function giftReward(state, dayKey) {
+  const d = dailyBucket(state);
+  if (d.giftDay !== dayKey) { d.giftDay = dayKey; d.giftCount = 0; }
+  const full = d.giftCount === 0;
+  d.giftCount++;
+  return full ? { ...GIFT_REWARD_FULL, full: true } : { ...GIFT_REWARD_AGAIN, full: false };
+}
+// one full party bonus per game day; extra parties are just for fun
+export function partyReward(state, dayKey, isBirthday = false) {
+  const d = dailyBucket(state);
+  if (d.partyDay !== dayKey) {
+    d.partyDay = dayKey; d.partyCount = 1;
+    return { full: true, love: PARTY_REWARD.love, mood: PARTY_REWARD.mood, coins: isBirthday ? PARTY_BIRTHDAY_COINS : PARTY_REWARD.coins };
+  }
+  d.partyCount++;
+  return { full: false, love: 0, mood: 0, coins: 0 };
+}
+// star mini-game pays coins only up to a daily cap
+export function starCoinReward(state, dayKey, coins) {
+  const d = dailyBucket(state);
+  if (d.starDay !== dayKey) { d.starDay = dayKey; d.starCoins = 0; }
+  const left = Math.max(0, STAR_DAILY_COIN_CAP - d.starCoins);
+  const paid = Math.min(Math.max(0, Math.floor(Number(coins) || 0)), left);
+  d.starCoins += paid;
+  return { paid, capped: paid < coins, left: Math.max(0, left - paid), cap: STAR_DAILY_COIN_CAP };
+}
+
 export function createState({ name = 'Друг', birthday = { month: 12, day: 16 }, now = new Date(), baseDate = null } = {}) {
   const ts = now.getTime(), key = baseDate || toDayKey(now);
   return {
@@ -52,6 +104,7 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     gatherDay: null,
     forageDay: null,
     forageTaken: [],
+    daily: normalizeDaily(null),
     album: [],
     friends: normalizeFriendState(null),
     postcards: [],
@@ -88,6 +141,7 @@ function mergeDefaults(state) {
   if (!out.flags.freeModeUnlocked) out.free.enabled = false;
   out.forageDay = typeof state.forageDay === 'string' ? state.forageDay : null;
   out.forageTaken = Array.isArray(state.forageTaken) ? state.forageTaken.filter(x => typeof x === 'string').slice(0, 64) : [];
+  out.daily = normalizeDaily(state.daily);
   out.album = Array.isArray(state.album) ? state.album.slice(-6) : [];
   out.friends = normalizeFriendState(state.friends);
   out.postcards = normalizePostcards(state.postcards);

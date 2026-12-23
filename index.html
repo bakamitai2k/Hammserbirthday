@@ -5,9 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Hammy's Birthday World 🐹🎂</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐹</text></svg>">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&family=Nunito:ital,wght@0,400;0,600;0,700;0,800;1,600&display=swap" rel="stylesheet">
+<!-- No external assets: the game boots offline and uses local/system rounded fonts -->
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,6 +21,18 @@
     <div class="loader-title">Hammy's Birthday World</div>
     <div class="loader-bar"><div class="loader-fill"></div></div>
     <div class="loader-note">Пробуждаем хомячка…</div>
+  </div>
+</div>
+
+<!-- ===== Boot / WebGL fallback (shown when 3D cannot start) ===== -->
+<div id="webgl-fallback" class="screen hidden" role="alert">
+  <div class="fallback-card pop-in">
+    <div class="fallback-ico">🐹💤</div>
+    <div class="fallback-title">Не получилось запустить 3D-полянку</div>
+    <p id="fallback-text" class="fallback-text">Похоже, браузер не выдал WebGL. Попробуй включить аппаратное ускорение или открыть игру в свежем Chrome, Firefox или Safari.</p>
+    <div class="fallback-actions">
+      <button id="fallback-retry" class="btn-primary" type="button">🔄 Попробовать снова</button>
+    </div>
   </div>
 </div>
 
@@ -75,10 +85,10 @@
       <span id="tb-season-ico" class="hud-env-chip" title="Сезон">🌸 Весна</span>
     </div>
     <div class="hud-stats">
-      <div class="stat s-love" title="Любовь"><span class="stat-ico">💗</span><div class="bar"><div id="bar-love" style="width:62%"></div></div></div>
-      <div class="stat s-food" title="Сытость"><span class="stat-ico">🍓</span><div class="bar"><div id="bar-food" style="width:55%"></div></div></div>
-      <div class="stat s-mood" title="Настроение"><span class="stat-ico">😊</span><div class="bar"><div id="bar-mood" style="width:70%"></div></div></div>
-      <div class="stat s-clean" title="Чистота"><span class="stat-ico">🫧</span><div class="bar"><div id="bar-clean" style="width:75%"></div></div></div>
+      <div class="stat s-love" title="Любовь"><span class="stat-ico" aria-hidden="true">💗</span><span class="stat-lbl">Любовь</span><div class="bar" role="progressbar" aria-label="Любовь"><div id="bar-love" style="width:62%"></div></div></div>
+      <div class="stat s-food" title="Сытость"><span class="stat-ico" aria-hidden="true">🍓</span><span class="stat-lbl">Сытость</span><div class="bar" role="progressbar" aria-label="Сытость"><div id="bar-food" style="width:55%"></div></div></div>
+      <div class="stat s-mood" title="Настроение"><span class="stat-ico" aria-hidden="true">😊</span><span class="stat-lbl">Настроение</span><div class="bar" role="progressbar" aria-label="Настроение"><div id="bar-mood" style="width:70%"></div></div></div>
+      <div class="stat s-clean" title="Чистота"><span class="stat-ico" aria-hidden="true">🫧</span><span class="stat-lbl">Чистота</span><div class="bar" role="progressbar" aria-label="Чистота"><div id="bar-clean" style="width:75%"></div></div></div>
     </div>
     <div class="hud-level" title="Уровень дружбы с Хэмми">
       <span id="level-ico">🌱</span>
@@ -176,6 +186,7 @@
       <button class="build-tool" data-tool="delete">🗑️ Убрать</button>
     </div>
     <div class="build-side">
+      <button id="build-rotate" class="btn-mini ghost build-rotate" type="button" title="Повернуть предмет">↻ Повернуть</button>
       <button id="build-undo" class="btn-mini ghost build-undo" disabled>↩️ Отменить</button>
       <button class="build-tool build-exit" data-tool="exit">✓ Готово</button>
     </div>
@@ -248,6 +259,19 @@
     <div class="menu-foot">
       <button class="menu-foot-btn menu-sleep" data-menu="sleep"><span class="mi">💤</span><span><b>Спать до утра</b><small id="menu-sleep-note">закончить день</small></span></button>
       <button class="menu-foot-btn" data-menu="settings"><span class="mi">⚙️</span><span><b>Настройки</b><small>имя, день рождения, графика</small></span></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Sleep confirmation (warns about missed story scenes / optional task) ===== -->
+<div id="sleep-confirm" class="modal hidden">
+  <div class="modal-card modal-small pop-in" role="dialog" aria-modal="true" aria-labelledby="sleep-confirm-title">
+    <button class="modal-close" data-close="sleep-confirm" aria-label="Закрыть">✕</button>
+    <div id="sleep-confirm-title" class="modal-title">💤 Уснуть до утра?</div>
+    <div id="sleep-confirm-text" class="modal-sub"></div>
+    <div class="modal-actions">
+      <button id="sleep-cancel" class="btn-mini ghost" type="button">🌿 Ещё погулять</button>
+      <button id="sleep-confirm-go" class="btn-mini" type="button">💤 Всё равно спать</button>
     </div>
   </div>
 </div>

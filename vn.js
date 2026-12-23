@@ -29,6 +29,8 @@ export function createVN(root, opts = {}) {
 
   let cur = null; // { scene, lines, i, chars, timer, resolve, phase: 'typing'|'wait'|'choice' }
   let portraits = opts.portraits || {};
+  let prevFocus = null;
+  root.setAttribute('tabindex', '-1');
 
   function setSpeaker(who) {
     const f = FRIENDS[who] || FRIENDS.narrator;
@@ -119,6 +121,8 @@ export function createVN(root, opts = {}) {
     cur = null;
     root.classList.remove('show');
     setTimeout(() => { if (!cur) root.classList.add('hidden'); }, 280);
+    const back = prevFocus; prevFocus = null;
+    if (back && back.isConnected) setTimeout(() => { if (!cur) try { back.focus({ preventScroll: true }); } catch (e) {} }, 0);
     if (resolve) resolve(choice ? { choiceId: choice.id, choice } : { choiceId: null, choice: null });
   }
 
@@ -148,17 +152,34 @@ export function createVN(root, opts = {}) {
   });
   root.addEventListener('keydown', e => {
     if (!cur) return;
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); advance(); }
+    if (e.key === 'Tab') {
+      // keep keyboard focus inside the dialogue overlay
+      const list = Array.from(root.querySelectorAll('button:not([disabled])')).filter(el => el.offsetParent !== null);
+      if (!list.length) { e.preventDefault(); root.focus(); return; }
+      const first = list[0], last = list[list.length - 1], a = document.activeElement;
+      if (a === root) { e.preventDefault(); (e.shiftKey ? last : first).focus(); return; }
+      if (e.shiftKey && a === first) { e.preventDefault(); last.focus(); return; }
+      if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); return; }
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (e.target && e.target.closest && e.target.closest('.vn-skip')) return;
+      e.preventDefault(); advance();
+    }
   });
 
   function play(scene, playOpts = {}) {
     if (cur) end(null);
     return new Promise(resolve => {
       cur = { scene, lines: scene.lines || [], i: 0, timer: null, resolve, phase: 'wait', lastChoice: null, choiceDone: false };
+      const a = document.activeElement;
+      prevFocus = (a && a !== document.body && !root.contains(a)) ? a : null;
       el.title.textContent = scene.title || '';
       el.choices.innerHTML = '';
       root.classList.remove('hidden');
-      requestAnimationFrame(() => root.classList.add('show'));
+      // focus immediately (not only in rAF) so keyboard users and screen readers land in the scene
+      try { root.focus({ preventScroll: true }); } catch (e) { root.focus(); }
+      requestAnimationFrame(() => { root.classList.add('show'); if (!root.contains(document.activeElement)) { try { root.focus({ preventScroll: true }); } catch (e) {} } });
       showLine();
     });
   }

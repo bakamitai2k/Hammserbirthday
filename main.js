@@ -18,8 +18,8 @@ import {
 } from './dates.js';
 import {
   FREE_TIME_PRESETS, FREE_WEATHERS, FREE_SEASONS, FREE_PROP_LIST, FREE_PROPS, FREE_MAX_OBJECTS,
-  normalizeFreeState, canPlaceFreeObject, addFreeObject, moveFreeObject, removeFreeObject,
-  seedFreeObjects, menuWhenLabel, timePresetByMins, hudVibe, freeBuildHint, hudEnvChips,
+  normalizeFreeState, canPlaceFreeObject, addFreeObject, moveFreeObject, rotateFreeObject, removeFreeObject,
+  seedFreeObjects, menuWhenLabel, timePresetByMins, hudVibe, freeBuildHint, freeRotateHint, hudEnvChips,
 } from './freeplay.js';
 import {
   endingScene, endingFormation, ENDING_CARD_TITLE, ENDING_CARD_TEXT, ENDING_BUTTON, ENDING_CAMERA,
@@ -56,6 +56,7 @@ import {
   createState, loadState, saveState, clearState, applyOffline, processVisit, questProgress,
   addItem, removeItem, itemCount, addCoins, journalAdd, readyCount,
   ensureForageDay, isForageTaken, takeForage, forageRemaining,
+  giftReward, partyReward, starCoinReward, STAR_DAILY_COIN_CAP,
 } from './save.js';
 import {
   makeCtx, greetingLines, idleLine, clickLine, petLine, brushLine, feedLine, feedBirthdayLine,
@@ -71,6 +72,7 @@ const $$ = s => Array.from(document.querySelectorAll(s));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isMobile = () => matchMedia('(pointer: coarse)').matches || innerWidth < 640;
+const REDUCED_MOTION = !!(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ---------- storage ----------
 const STORAGE = (() => { try { const k = '__hammy_test__'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return localStorage; } catch (e) { return null; } })();
@@ -158,12 +160,39 @@ function toast(text, dur = 2600) {
 const audio = new AudioKit();
 
 // ---------- three.js core ----------
-const renderer = NO_RENDER ? {
-  // null renderer for headless logic tests on software GL (no WebGL context is created)
+function showFatalFallback(msg) {
+  try {
+    const el = document.querySelector('#webgl-fallback');
+    if (msg) { const t = document.querySelector('#fallback-text'); if (t) t.textContent = msg; }
+    if (el) el.classList.remove('hidden');
+    for (const sel of ['#loader', '#start', '#hud']) document.querySelector(sel)?.classList.add('hidden');
+  } catch (e) { /* best-effort fallback UI */ }
+}
+const fallbackRenderer = {
   domElement: canvas, shadowMap: { enabled: false, type: 0 },
-  setPixelRatio() {}, setSize() {}, render() {}, getPixelRatio() { return 1; }, getSize(v) { v.set(innerWidth, innerHeight); return v; },
+  setPixelRatio() {}, setSize() {}, render() {}, getPixelRatio() { return 1; },
+  getSize(v) { v.set(innerWidth, innerHeight); return v; },
+  getContext() { return null; },
   outputColorSpace: 0, toneMapping: 0, toneMappingExposure: 1,
-} : new THREE.WebGLRenderer({ canvas, antialias: !LITE, alpha: false, preserveDrawingBuffer: true });
+};
+let renderer, glFailed = false;
+if (NO_RENDER) {
+  renderer = fallbackRenderer;
+} else {
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, alpha: false, preserveDrawingBuffer: true });
+  } catch (e) {
+    console.warn('WebGL is unavailable', e);
+    renderer = fallbackRenderer; glFailed = true;
+  }
+}
+document.querySelector('#fallback-retry')?.addEventListener('click', () => location.reload());
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  showFatalFallback('Графический контекст потерялся. Нажми «Попробовать снова» — прогресс сохранён.');
+}, false);
+canvas.addEventListener('webglcontextrestored', () => { try { location.reload(); } catch (e) {} }, false);
+if (glFailed) setTimeout(() => showFatalFallback(), 0);
 renderer.setPixelRatio(LITE ? 1 : Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = !LITE && !NO_RENDER; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -256,6 +285,10 @@ const particles = buildParticles(150); scene.add(particles);
 const confetti = new Confetti(scene, 340);
 const emojis = new EmojiRain(scene);
 const weatherFX = new WeatherFX(scene);
+// honour the OS "reduce motion" setting inside the 3D scene too
+confetti.reduced = REDUCED_MOTION;
+emojis.reduced = REDUCED_MOTION;
+weatherFX.reduced = REDUCED_MOTION;
 // soft contact shadow under hammy (follows him over rug/grass)
 const hammyBlob = makeBlobShadow(1.6, 1.35, .38);
 hammyBlob.position.set(HOME.x, groundHeightAt(HOME.x, HOME.z) + .012, HOME.z); scene.add(hammyBlob);
@@ -471,8 +504,13 @@ function flySprite(emoji, from, to, dur, size = .42) {
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
-  const portraitBoost = (h > w) ? 1.65 : 1;
-  CAM.distScale = (w < 640 ? 1.24 : 1) * portraitBoost;
+  // narrow screens need a little more distance; portrait phones frame the central play area
+  // (not the whole far edge) so the island stays big and readable between HUD and action dock
+  const aspect = w / Math.max(1, h);
+  const portrait = h > w;
+  CAM.distScale = portrait
+    ? clamp(1.28 + (0.62 - aspect) * 1.05, 1.28, 1.85)
+    : (w < 640 ? 1.18 : 1);
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -531,11 +569,11 @@ function updateCamera(dt) {
   if (G.endingActive) {
     const C = ENDING_CAMERA, tt = performance.now() / 1000;
     const k = clamp((performance.now() - (G.endingStartT || 0)) / 1700, 0, 1), e = ease(k);
-    const az = C.az + Math.sin(tt * C.speed) * C.sway * (.35 + e * .65);
+    const az = C.az + (REDUCED_MOTION ? 0 : Math.sin(tt * C.speed) * C.sway * (.35 + e * .65));
     const rad = C.radius - e * C.push;
     _camT.set(
       C.fx + Math.sin(az) * rad,
-      C.height + Math.sin(tt * C.speed * 1.3) * .09 - e * .3,
+      C.height + (REDUCED_MOTION ? 0 : Math.sin(tt * C.speed * 1.3) * .09) - e * .3,
       C.fz + Math.cos(az) * rad,
     );
     const damp = 1 - Math.pow(.012, dt);
@@ -567,8 +605,10 @@ function updateCamera(dt) {
   }
   CAM.zoom = lerp(CAM.zoom, CAM.zoomTarget * CAM.userZoom, 1 - Math.pow(.002, dt));
   // gentle idle "breathing" drift + subtle parallax so the diorama never feels frozen
-  const t = performance.now(), sway = Math.sin(t * .00042), sway2 = Math.cos(t * .00029);
-  const par = CAM.dragging ? .2 : 1;
+  // (disabled when the OS prefers reduced motion)
+  const t = REDUCED_MOTION ? 0 : performance.now();
+  const sway = REDUCED_MOTION ? 0 : Math.sin(t * .00042), sway2 = REDUCED_MOTION ? 0 : Math.cos(t * .00029);
+  const par = REDUCED_MOTION ? 0 : (CAM.dragging ? .2 : 1);
   const off = orbitOffset(CAM, CAM.zoom, CAM.distScale);
   _camT.set(
     CAM.look.x + off.x + CAM.mouseX * .3 * par + sway2 * .08,
@@ -707,6 +747,11 @@ function storyBannerHTML(ov) {
 }
 function syncHUD() {
   const s = G.state; if (!s) return;
+  // the HUD belongs to free play only: keep it out of the ending cutscene / card and finale dialog
+  if (hudEl) {
+    const finaleOpen = !!finaleEl && !finaleEl.classList.contains('hidden');
+    hudEl.classList.toggle('hidden', !!G.endingActive || finaleOpen);
+  }
   $('#bar-love').style.width = clamp(s.stats.love, 0, 100) + '%';
   $('#bar-food').style.width = clamp(s.stats.food, 0, 100) + '%';
   $('#bar-mood').style.width = clamp(s.stats.mood, 0, 100) + '%';
@@ -794,7 +839,13 @@ function syncHUD() {
   if (achNote) achNote.textContent = `${ACHIEVEMENTS.filter(a => s.ach[a.id]).length} из ${ACHIEVEMENTS.length} 🏅`;
   const sleepNote = $('#menu-sleep-note');
   if (sleepNote) sleepNote.textContent = G.night ? 'утро уже скоро 💤' : `до утра · день ${s.clock.day + 1}`;
-  $('#menu-quest').innerHTML = questBannerHTML();
+  // on story days the story banner already carries the bonus-task line, so show only one quest line
+  const qEl = $('#menu-quest');
+  if (qEl) {
+    const single = s.quest && !(s.quest.story && ov.stage === 'chapter');
+    qEl.innerHTML = single ? questBannerHTML() : '';
+    qEl.classList.toggle('hidden', !single);
+  }
   if (G.phase === 'free') updateActionHints();
 }
 function questBannerHTML() {
@@ -821,7 +872,7 @@ function setSoundMuted(next) {
   updateSoundIcon();
 }
 function syncWeather() {
-  weatherFX.setWeather(G.weather);
+  weatherFX.setWeather(G.weather, G.season);
   if (audio.ctx) audio.setRain(G.weather === 'rain' && !G.night);
   W._rainy = G.weather === 'rain';
   W._rainbow = rainbowAfterRain(G.weather, G.prevWeather);
@@ -942,6 +993,7 @@ function syncFreeProps() {
   for (const o of list) {
     if (!FREE_PROPS[o.type]) continue;
     const g = buildFreeProp(o.type);
+    W.seasonDressing?.paint(g);
     g.position.set(o.x, groundHeightAt(o.x, o.z), o.z);
     g.rotation.y = o.rot || 0;
     g.userData.freeId = o.id;
@@ -976,13 +1028,50 @@ function pickFreePropAt(e) {
 function isBuildMode() { return !!(G.state && G.freeEdit?.active && G.state.flags?.freeModeUnlocked); }
 function buildHintFor() {
   const fe = G.freeEdit;
-  if (fe.tool === 'add') return `${freeBuildHint('add', fe.addType)} · R — повернуть`;
+  if (fe.tool === 'add') return `${freeBuildHint('add', fe.addType)} · ↻/R — повернуть`;
   if (fe.tool === 'delete') return freeBuildHint('delete');
-  return 'Тяни предмет, чтобы передвинуть его по полянке · нажми, чтобы выбрать';
+  return fe.selectedId
+    ? 'Тяни, чтобы передвинуть · ↻/R — повернуть выбранный'
+    : 'Тяни предмет, чтобы передвинуть его по полянке · нажми, чтобы выбрать';
+}
+function syncBuildRotate() {
+  const b = $('#build-rotate'); if (!b) return;
+  const fe = G.freeEdit, s = G.state;
+  const canAdd = !!fe && fe.tool === 'add' && !!FREE_PROPS[fe.addType];
+  const canMove = !!fe && fe.tool === 'move' && !!(fe.selectedId && s?.free?.objects?.some(o => o.id === fe.selectedId));
+  b.disabled = !(canAdd || canMove);
+  b.title = freeRotateHint(fe?.tool, canMove) || 'Повернуть предмет';
+}
+function rotateBuild() {
+  const fe = G.freeEdit, s = G.state; if (!fe?.active || !s) return false;
+  const step = Math.PI / 8;
+  if (fe.tool === 'add') {
+    fe.addRot = ((((fe.addRot || 0) + step) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    if (freeGhost) freeGhost.rotation.y = fe.addRot;
+    syncBuildRotate();
+    audio.pop();
+    return true;
+  }
+  if (fe.tool === 'move' && fe.selectedId) {
+    const obj = s.free?.objects?.find(o => o.id === fe.selectedId);
+    if (!obj) { syncBuildRotate(); return false; }
+    pushFreeUndo();
+    const res = rotateFreeObject(s.free, obj.id, step);
+    if (!res.ok) { fe.undo.pop(); syncBuildUndo(); return false; }
+    afterFreeEdit();
+    const prop = FREE_PROPS[obj.type];
+    const hint = $('#build-hint');
+    if (hint) hint.textContent = `↻ ${prop?.ico || ''} ${prop?.name || 'Предмет'} повёрнут · R — ещё`;
+    audio.pop();
+    return true;
+  }
+  toast('Выбери предмет, чтобы его повернуть', 1600);
+  return false;
 }
 function updateFreeRing() {
   ensureFreeHelpers();
   const fe = G.freeEdit, s = G.state, ring = freeRing;
+  syncBuildRotate();
   if (!ring) return;
   if (!fe?.active || !s) { ring.visible = false; return; }
   if (fe.tool === 'add' && freeGhost && freeGhost.visible && fe.ghostPos) {
@@ -1300,13 +1389,18 @@ function setFreeHour(mins) {
 }
 function setFreeWeather(id) {
   const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
-  s.free.weather = FREE_WEATHERS.some(w => w.id === id) ? id : null;
+  const next = FREE_WEATHERS.some(w => w.id === id) ? id : null;
+  s.free.weather = next;
+  // snow always comes with a winter island so it never falls on green grass and blossoms
+  if (next === 'snow') s.free.season = 'winter';
   s.free.enabled = true;
   applyFreeModeChange();
 }
 function setFreeSeason(id) {
   const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
-  s.free.season = FREE_SEASONS.some(v => v.id === id) ? id : null;
+  const next = FREE_SEASONS.some(v => v.id === id) ? id : null;
+  s.free.season = next;
+  if (s.free.weather === 'snow' && next !== 'winter') s.free.weather = next ? 'cloudy' : null;
   s.free.enabled = true;
   applyFreeModeChange();
 }
@@ -1366,16 +1460,52 @@ function addStat(stat, n) { const s = G.state; s.stats[stat] = clamp(s.stats[sta
 function openModal(id) {
   const el = $(id); if (!el) return;
   hideForageTip();
+  if (G.modal && G.modal !== id) closeModal(G.modal);
+  lastModalFocus = (document.activeElement && document.activeElement !== document.body) ? document.activeElement : null;
   el.classList.remove('hidden');
   G.modal = id;
+  const card = el.querySelector('.modal-card');
+  if (card) {
+    if (!card.hasAttribute('role')) card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('tabindex', '-1');
+    setTimeout(() => { if (G.modal !== id) return; focusFirstIn(el); }, 0);
+  }
   audio.pop();
+}
+let lastModalFocus = null;
+function focusableIn(root) {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll('button:not([disabled]):not(.hidden), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+    .filter(el => el.offsetParent !== null || el === document.activeElement);
+}
+function focusFirstIn(root) {
+  const list = focusableIn(root);
+  const target = list.find(el => !el.classList.contains('modal-close')) || list[0] || root.querySelector('.modal-card');
+  try { target?.focus({ preventScroll: true }); } catch (e) { target?.focus?.(); }
+}
+function trapFocus(e, root) {
+  if (e.key !== 'Tab' || !root) return false;
+  const list = focusableIn(root);
+  if (!list.length) { e.preventDefault(); root.querySelector('.modal-card')?.focus?.(); return true; }
+  const first = list[0], last = list[list.length - 1];
+  const active = document.activeElement;
+  if (!root.contains(active)) { e.preventDefault(); first.focus(); return true; }
+  if (e.shiftKey && (active === first || active === root.querySelector('.modal-card'))) { e.preventDefault(); last.focus(); return true; }
+  if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); return true; }
+  return false;
 }
 function closeModal(id) {
   const el = $(id); if (!el) return;
   el.classList.add('hidden');
   if (id === '#fish-panel') stopFishing();
-  if (G.modal === id) G.modal = null;
+  const wasModal = G.modal === id;
+  if (wasModal) G.modal = null;
   audio.pop();
+  if (wasModal) {
+    const back = lastModalFocus; lastModalFocus = null;
+    if (back && back.isConnected && typeof back.focus === 'function') setTimeout(() => { if (!G.modal && !G.vnOpen) try { back.focus({ preventScroll: true }); } catch (e) {} }, 0);
+  }
 }
 function anyOverlayOpen() {
   return !!document.querySelector('.modal:not(.hidden), #finale:not(.hidden), #ending:not(.hidden), #photo-card:not(.hidden), #stargame:not(.hidden)') || G.vnOpen;
@@ -1597,9 +1727,12 @@ async function doGift() {
   const from = g.position.clone(), to = hammy.root.position.clone(); to.z += .5; to.y += .22;
   await tween(.65, t => { g.position.lerpVectors(from, to, ease(t)); g.rotation.y = t * 3; });
   hammy.setAction('hug', 2.6, 'dance'); audio.giggle();
-  addLove(8); addStat('mood', 6);
+  // first gift of the day is a full reward, extra gifts are a small treat (soft anti-grind cap)
+  const reward = giftReward(s, G.todayKey);
+  addLove(reward.love); addStat('mood', reward.mood);
   emojis.pop('heart', to.clone().add(new THREE.Vector3(0, 1.3, 0)), 6);
   say(giftLine(buildCtx()), 3000);
+  if (!reward.full) toast('🎁 Хэмми уже рад подаркам сегодня — это маленький бонус 💗', 1800);
   checkAch(); syncHUD(); saveNow();
   await wait(2400);
   scene.remove(g);
@@ -1920,18 +2053,24 @@ function endStarGame() {
   sgClearStars();
   const s = G.state, score = SG.score, coins = SG.coins;
   if (s) {
-    if (coins > 0) addCoins(s, coins);
+    // star coins pay out only up to the daily cap; extra runs still count as practice
+    const payout = starCoinReward(s, G.todayKey, coins);
+    const paid = payout.paid;
+    if (paid > 0) addCoins(s, paid);
     s.counters.stars += SG.caught;
     if (score > 0) {
-      journalAdd(s, { ico: '🌟', text: `«Звёздный дождь»: поймано ${SG.caught} звёздочек, заработано ${coins} монеток`, day: G.todayKey });
+      journalAdd(s, { ico: '🌟', text: `«Звёздный дождь»: поймано ${SG.caught} звёздочек, заработано ${paid} монеток${payout.capped ? ` (дневной лимит ${payout.cap} 🪙)` : ''}`, day: G.todayKey });
     }
     checkAch(); saveNow(); syncHUD();
+    SG.lastPayout = payout;
   }
   const line = starGameLine(score, Math.random);
+  const payout = SG.lastPayout || { paid: 0, capped: false, cap: STAR_DAILY_COIN_CAP };
   say(score > 0 ? line : 'Ничего-ничего! В следующий раз звёзды точно не уйдут! 🌟', 3400);
   if (score > 0) audio.bell();
   $('#sg-overlay').classList.remove('hidden');
-  $('#sg-text').innerHTML = `${esc(line)}${coins > 0 ? `<br><b>Награда: +${coins} 🪙</b>` : ''}`;
+  const rewardNote = payout.paid > 0 ? `<br><b>Награда: +${payout.paid} 🪙</b>` : (coins > 0 ? '<br><b>Дневной лимит монеток за игру уже набран 🌙</b>' : '');
+  $('#sg-text').innerHTML = `${esc(line)}${rewardNote}${payout.capped && payout.paid > 0 ? `<br><small>Дневной лимит: ${payout.cap} 🪙</small>` : ''}`;
   $('#sg-start').textContent = 'Ещё раз! ✨';
 }
 function closeStarGame() {
@@ -2915,24 +3054,29 @@ async function blowCandles() {
   confetti.burst(new THREE.Vector3(top.x, top.y + .35, top.z), { n: 180, up: 7, spread: 5 }); audio.confetti(); audio.fanfare();
   emojis.pop('heart', top, 10); emojis.pop('star', top, 10);
   hammy.setAction('dance', 3.2, 'idle');
-  addStat('mood', 15); addLove(8);
+  // one full party reward per game day; repeat parties are just for fun
+  const reward = partyReward(s, G.todayKey, G.isBirthday);
+  if (reward.love) addLove(reward.love);
+  if (reward.mood) addStat('mood', reward.mood);
   s.flags.blewUp = true;
   if (G.isBirthday) s.flags.birthdayCelebrated = true;
   s.celebratedOn = G.todayKey;
   journalAdd(s, { ico: '🎂', text: G.isBirthday ? 'Отпраздновали настоящий день рождения! Свечки задуты, желание загадано ✨' : 'Устроили весёлый праздник просто так! Свечки задуты ✨', day: G.todayKey });
-  toast('Желание загадано! ✨', 2400);
+  toast(reward.full ? 'Желание загадано! ✨' : '🎉 Праздник уже был сегодня — но весело всё равно!', 2400);
   checkAch(); syncHUD(); saveNow();
   await wait(1900);
   const g = buildGiftMini(); g.scale.setScalar(.0001);
   g.position.set(hammy.root.position.x, hammy.root.position.y + .75, hammy.root.position.z + .55); scene.add(g);
   await tween(.8, t => { g.scale.setScalar(Math.max(.0001, ease(t))); g.rotation.y = t * 6; });
   hammy.setAction('hug', 2.8, 'wave'); audio.giggle();
-  const bonus = G.isBirthday ? 25 : 10;
+  const bonus = reward.coins;
   say(G.isBirthday ? `Это тебе! С днём рождения, ${G.state.name}! 🎁💗` : `Это тебе! Спасибо, что ты рядом, ${G.state.name}! 🎁💗`, 4200);
   await wait(2500);
   scene.remove(g);
-  addCoins(s, bonus);
-  toast(`🎁 +${bonus} монеток в копилку!`, 2600); audio.coin();
+  if (bonus > 0) {
+    addCoins(s, bonus);
+    toast(`🎁 +${bonus} монеток в копилку!`, 2600); audio.coin();
+  }
   syncHUD(); saveNow();
   G.blowing = false;
   showFinale();
@@ -2953,6 +3097,7 @@ function showFinale() {
       ? `Праздник на полянке получился самым тёплым на свете!\n${name}, спасибо, что ты рядом ♡`
       : `${name}, спасибо, что ты рядом!\nПусть каждый день будет чуть-чуть праздником ♡`);
   finaleEl.classList.remove('hidden'); audio.fanfare();
+  syncHUD();
   confetti.burst(new THREE.Vector3(0, 3, 0), { n: 200, up: 6.5, spread: 4 });
   emojis.pop('heart', new THREE.Vector3(0, 2.6, 0), 8);
 }
@@ -3184,11 +3329,48 @@ function handleNewDay() {
   return info;
 }
 let sleeping = false;
-async function doSleep(forced = false) {
+// what would be lost by sleeping right now (unplayed scenes of today + optional chapter bonus task)
+function sleepRisk(s) {
+  if (!s || s.flags?.endingSeen) return null;
+  const day = s.clock.day || 1;
+  const missed = [];
+  if (isStoryDay(day)) {
+    for (const slot of ['morning', 'noon', 'evening']) {
+      const sc = sceneFor(day, slot); if (!sc) continue;
+      if (!s.story?.played?.[sceneKey(day, slot)]) missed.push({ slot, title: sc.title || '' });
+    }
+  }
+  const q = s.quest;
+  const taskPending = !!(q && !q.done && q.story);
+  if (!missed.length && !taskPending) return null;
+  return { day, missed, taskPending, questText: taskPending ? q.text : '' };
+}
+function openSleepConfirm(risk) {
+  const txt = $('#sleep-confirm-text');
+  if (txt) {
+    const slotsRu = { morning: 'утренняя сцена', noon: 'дневная сцена', evening: 'вечерняя сцена' };
+    const lines = [];
+    if (risk.missed.length) lines.push(`Сегодня ещё не сыграны: ${risk.missed.map(m => slotsRu[m.slot] || m.slot).join(', ')}. После сна они останутся позади.`);
+    if (risk.taskPending) lines.push(`Бонусное задание дня «${risk.questText}» тоже сгорит — но это необязательно.`);
+    lines.push('Точно уснуть до утра?');
+    txt.innerHTML = lines.map(esc).join('<br>');
+  }
+  openModal('#sleep-confirm');
+}
+function requestSleep() {
+  const s = G.state; if (!s || sleeping || G.endingActive) return;
+  if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy) return;
+  doSleep(false);
+}
+async function doSleep(forced = false, skipConfirm = false) {
   const s = G.state;
   if (!s || sleeping || G.endingActive) return;
   if (forced) { if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return; }
   else if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  if (!forced && !skipConfirm) {
+    const risk = sleepRisk(s);
+    if (risk) { openSleepConfirm(risk); return; }
+  }
   if (G.freeEdit?.active) exitBuildMode();
   sleeping = true;
   closeAllModals(); hideBubble();
@@ -3445,10 +3627,11 @@ function initEvents() {
   // top-right buttons (sleep + menu; sound lives in Settings, achievements in Menu)
   $('#menu-btn').addEventListener('click', openMenu);
   $('#ach-close').addEventListener('click', () => { closeModal('#achieve'); achPending = 0; $('#ach-badge').classList.add('hidden'); });
-  $('#sleep-btn').addEventListener('click', () => {
-    if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy || G.endingActive) return;
-    doSleep(false);
-  });
+  $('#sleep-btn').addEventListener('click', () => requestSleep());
+  const sleepGo = $('#sleep-confirm-go');
+  if (sleepGo) sleepGo.addEventListener('click', () => { closeModal('#sleep-confirm'); doSleep(false, true); });
+  const sleepCancel = $('#sleep-cancel');
+  if (sleepCancel) sleepCancel.addEventListener('click', () => closeModal('#sleep-confirm'));
   const camResetBtn = $('#cam-reset');
   if (camResetBtn) camResetBtn.addEventListener('click', () => {
     if (G.phase !== 'free' || anyOverlayOpen()) return;
@@ -3456,6 +3639,10 @@ function initEvents() {
   });
   // Escape closes the topmost panel or leaves the island builder; R rotates the placement ghost
   addEventListener('keydown', e => {
+    if (e.key === 'Tab' && !G.vnOpen) {
+      const open = document.querySelector('.modal:not(.hidden)');
+      if (open && trapFocus(e, open)) return;
+    }
     if (e.key === 'Escape' && !G.vnOpen) {
       if (G.endingActive) return;
       const open = document.querySelector('.modal:not(.hidden), #photo-card:not(.hidden)');
@@ -3469,9 +3656,9 @@ function initEvents() {
       if (isBuildMode()) exitBuildMode();
       return;
     }
-    if ((e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') && !anyOverlayOpen() && isBuildMode() && G.freeEdit.tool === 'add') {
-      G.freeEdit.addRot = ((G.freeEdit.addRot || 0) + Math.PI / 8) % (Math.PI * 2);
-      if (freeGhost) freeGhost.rotation.y = G.freeEdit.addRot;
+    if ((e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') && !anyOverlayOpen() && isBuildMode()
+      && (G.freeEdit.tool === 'add' || (G.freeEdit.tool === 'move' && G.freeEdit.selectedId))) {
+      rotateBuild();
       e.preventDefault();
     }
   });
@@ -3495,7 +3682,7 @@ function initEvents() {
     else if (m === 'collection') openCollection();
     else if (m === 'achieve') openAchieve();
     else if (m === 'free') openFreePanel();
-    else if (m === 'sleep') { closeModal('#menu'); doSleep(false); }
+    else if (m === 'sleep') { closeModal('#menu'); requestSleep(); }
   }));
 
   // ----- free mode panel: sandbox time / weather / season -----
@@ -3548,6 +3735,8 @@ function initEvents() {
   });
   const buildUndo = $('#build-undo');
   if (buildUndo) buildUndo.addEventListener('click', undoFreeEdit);
+  const buildRotate = $('#build-rotate');
+  if (buildRotate) buildRotate.addEventListener('click', rotateBuild);
   // fishing mini-game
   const fishBtn = $('#fish-btn'); if (fishBtn) fishBtn.addEventListener('click', fishStrike);
 
@@ -3675,7 +3864,8 @@ function tickBody(dt, time) {
   }
   prof('hammy', () => hammy.update(dt, time));
   W.hammyPos = hammy.root.position;
-  prof('world', () => updateWorld(W, time, dt));
+  const worldTime = REDUCED_MOTION ? 0 : time;
+  prof('world', () => updateWorld(W, worldTime, dt));
   // lilac contact shadow follows hammy over rug / lawn / grass
   {
     const hx = hammy.root.position.x, hz = hammy.root.position.z;
@@ -3685,8 +3875,8 @@ function tickBody(dt, time) {
     hammyBlob.scale.set(sc, sc, 1);
     hammyBlob.material.opacity = .38 / (1 + hop * 3.2);
   }
-  prof('weather', () => weatherFX.update(dt, time));
-  particles.material.uniforms.uTime.value = time;
+  prof('weather', () => weatherFX.update(dt, REDUCED_MOTION ? 0 : time));
+  particles.material.uniforms.uTime.value = REDUCED_MOTION ? 0 : time;
   prof('fx', () => { confetti.update(dt); emojis.update(dt); });
   prof('camera', () => updateCamera(dt));
   syncCamResetVis();
@@ -3771,6 +3961,7 @@ async function boot() {
     // progressive loading: seasonal dressing, rainbow, ripples & camp steam are built mid-loader
     if (i >= 40 && !W._extrasBuilt) {
       buildWorldExtras(scene, W);
+      if (W.drift) W.drift.reduced = REDUCED_MOTION;
       if (W.seasonDressing) W.seasonDressing.setSeason(G.season);
       syncWeather(); stage('extras');
       if (note) note.textContent = 'Зажигаем фонарики…';
@@ -3808,7 +3999,7 @@ if (DEBUG) {
     get clock() { return G.state ? G.state.clock : null; },
     get phase() { return G.phase; },
     get storyState() { return G.state ? G.state.story : null; },
-    saveNow, syncHUD, syncWorld, syncWeather, refreshCalendar, buildCtx, handleNewDay, doSleep,
+    saveNow, syncHUD, syncWorld, syncWeather, refreshCalendar, buildCtx, handleNewDay, doSleep, requestSleep, sleepRisk,
     advanceGameMinutes: debugAdvance, updateGameClock, processClockStep, applyClockOverrides,
     openVNScene, runStorySlot, runPendingSlotsOnStart, realBdayFlow,
     async showScene(scene) { G.storyBusy = true; try { return await openVNScene(scene); } finally { G.storyBusy = false; } },
@@ -3820,11 +4011,11 @@ if (DEBUG) {
     openCollection, renderCollection, hugFriendState, claimFriendRequest, friendReqProgress, ensureFriendDay,
     applyGraphics, QUALITY_HINTS, effectiveQualityFor,
     setQuality(q) { if (!G.state) return null; G.state.settings.quality = q; G.setQ = q; G.qAutoLow = false; applyGraphics(); syncHUD(); saveNow(); return G.effectiveQuality; },
-    buildExtras() { const r = buildWorldExtras(scene, W); if (W.seasonDressing) W.seasonDressing.setSeason(G.season); syncWeather(); return r; },
+    buildExtras() { const r = buildWorldExtras(scene, W); if (W.drift) W.drift.reduced = REDUCED_MOTION; if (W.seasonDressing) W.seasonDressing.setSeason(G.season); syncWeather(); return r; },
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,
     runEndingCutscene, finishEnding, endingFormation, seedFreeObjects, startFinale, finaleMissed, storyOverview,
     openFreePanel, renderFreePanel, setFreeEnabled, setFreeHour, setFreeWeather, setFreeSeason, applyFreeModeChange, freeOn, freeUnlocked,
-    enterBuildMode, exitBuildMode, setBuildTool, undoFreeEdit, syncFreeProps, pickFreePropAt, groundPointAt, commitFreePlace,
+    enterBuildMode, exitBuildMode, setBuildTool, undoFreeEdit, rotateBuild, syncFreeProps, pickFreePropAt, groundPointAt, commitFreePlace,
     canPlaceFreeObject, FREE_PROPS,
     feedItem, doPet, doPlay, doGift, doBrush, doPhoto, doHarvest, doWater, doWaterAll,
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
@@ -3837,5 +4028,8 @@ if (DEBUG) {
   };
 }
 
-boot();
+if (!glFailed) boot().catch(err => {
+  console.error('boot failed', err);
+  showFatalFallback('Не получилось загрузить полянку. Попробуй обновить страницу или открыть игру в другом браузере.');
+});
 

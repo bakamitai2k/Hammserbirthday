@@ -2,14 +2,15 @@ import { describe, test, expect } from 'bun:test';
 import {
   FREE_SAVE_DEFAULT, FREE_TIME_PRESETS, FREE_WEATHERS, FREE_SEASONS, FREE_PROPS, FREE_PROP_LIST,
   FREE_MAX_OBJECTS, FREE_SEED, normalizeFreeState, timePresetFor, timePresetByMins, menuWhenLabel,
-  hudVibe, canPlaceFreeObject, addFreeObject, moveFreeObject, removeFreeObject, seedFreeObjects,
+  hudVibe, canPlaceFreeObject, addFreeObject, moveFreeObject, rotateFreeObject, removeFreeObject, seedFreeObjects,
   freeBuildHint, hudEnvChips,
 } from '../freeplay.js';
 import {
   endingFormation, endingScene, ENDING_FAREWELL, ENDING_FRIEND_ORDER, ENDING_CAMERA, ENDING_BUTTON,
   ENDING_CARD_TITLE, ENDING_CARD_TEXT, ENDING_STAGE, ENDING_ARC,
 } from '../ending.js';
-import { createState, loadState, saveState, SAVE_KEY } from '../save.js';
+import { createState, loadState, saveState, SAVE_KEY, normalizeDaily, giftReward, partyReward, starCoinReward,
+  STAR_DAILY_COIN_CAP, GIFT_REWARD_FULL, GIFT_REWARD_AGAIN, PARTY_REWARD, PARTY_BIRTHDAY_COINS } from '../save.js';
 import { SOLIDS, ISLAND_R, RUG, groundHeightAt } from '../layout.js';
 import { FRIENDS, storyOverview } from '../story.js';
 import { ACHIEVEMENTS } from '../data.js';
@@ -242,9 +243,9 @@ describe('ending cutscene: formation, script & unlock rewards', () => {
     const sc = endingScene('Аня');
     expect(sc.title).toContain('финал');
     expect(sc.lines[sc.lines.length - 1].text).toBe(ENDING_FAREWELL);
-    expect(ENDING_FAREWELL).toContain('приключения подходят к концу');
-    expect(ENDING_FAREWELL).toContain('остаёмся друзьями');
-    expect(ENDING_FAREWELL).toContain('свободном режиме');
+    // closing dialogue keeps the farewell; the ending card continues with new info, without repeating it
+    expect(ENDING_FAREWELL).toContain('Полянка остаётся твоей');
+    expect(sc.lines.filter(l => l.text.includes('Подходит к концу')) .length + sc.lines.filter(l => l.text.includes('подходит к концу')).length).toBeGreaterThanOrEqual(1);
     expect(sc.lines.some(l => l.who === 'hammy' && l.text.includes('Аня'))).toBe(true);
     // every speaker is a known character
     for (const l of sc.lines) expect(l.who === 'narrator' || l.who === 'hammy' || FRIENDS[l.who]).toBeTruthy();
@@ -252,9 +253,14 @@ describe('ending cutscene: formation, script & unlock rewards', () => {
     for (const who of ENDING_FRIEND_ORDER) expect(sc.lines.some(l => l.who === who)).toBe(true);
     expect(endingScene('').lines.some(l => l.who === 'hammy' && l.text.includes('друг'))).toBe(true);
     expect(ENDING_BUTTON).toContain('свободный режим');
-    expect(ENDING_CARD_TITLE).toContain('свободном режиме');
+    expect(ENDING_CARD_TITLE.length).toBeGreaterThan(5);
     expect(ENDING_CARD_TEXT).toContain('{name}');
+    expect(ENDING_CARD_TEXT).toContain('остров');
     expect(ENDING_CARD_TEXT.length).toBeGreaterThan(40);
+    // no duplicated copy between the last dialogue line and the card beneath it
+    expect(ENDING_CARD_TEXT).not.toContain('приключения подходят к концу');
+    expect(sc.lines.filter(l => l.text === ENDING_CARD_TEXT.replace('{name}', 'Аня')).length).toBe(0);
+    expect(new Set(sc.lines.map(l => l.text)).size).toBe(sc.lines.length);
   });
 
   test('achievements: ending and island designer are gated on the new flags/counters', () => {
@@ -304,11 +310,12 @@ describe('HUD clarity: labelled weather/season chips & story progress overview',
     expect(ov.short).toContain('Глава 1/10');
     expect(ov.title.length).toBeGreaterThan(2);
     expect(ov.goal.length).toBeGreaterThan(10);
-    expect(ov.hint).toContain('ложись спать');
+    expect(ov.hint).toContain('необязательный');
+    expect(ov.hint).toContain('Спать можно');
     // with an active story quest the goal names the exact task + progress
     st.quest = { story: true, done: false, text: 'Собери клубнику', progress: 1, need: 3 };
     ov = storyOverview(st);
-    expect(ov.goal).toContain('Задание главы');
+    expect(ov.goal).toContain('Бонусное задание главы');
     expect(ov.goal).toContain('Собери клубнику');
     expect(ov.goal).toContain('1/3');
     // day 10 without the party yet: clear "finale pending" call to action
@@ -337,5 +344,53 @@ describe('HUD clarity: labelled weather/season chips & story progress overview',
     expect(ov.short).toContain('История пройдена');
     expect(ov.goal).toContain('свободный режим');
     expect(ov.hint).toContain('остров');
+  });
+});
+
+describe('polish round: builder rotation & daily reward caps', () => {
+  test('rotateFreeObject turns a selected prop by 22.5° and wraps cleanly', () => {
+    const st = fresh();
+    const r = addFreeObject(st.free, 'bench', 4.2, 4.0, 0);
+    expect(r.ok).toBe(true);
+    const id = r.object?.id || st.free.objects[0].id;
+    const a = rotateFreeObject(st.free, id, Math.PI / 8);
+    expect(a.ok).toBe(true);
+    expect(a.rot).toBeCloseTo(Math.PI / 8, 2);
+    const o = st.free.objects.find(v => v.id === id);
+    expect(o.rot).toBeCloseTo(Math.PI / 8, 2);
+    // full turn returns to zero and never goes negative
+    for (let i = 0; i < 15; i++) rotateFreeObject(st.free, id, Math.PI / 8);
+    expect(st.free.objects.find(v => v.id === id).rot).toBeCloseTo(0, 1);
+    expect(rotateFreeObject(st.free, 'missing', Math.PI / 8).ok).toBe(false);
+  });
+
+  test('daily caps: first gift and party pay full, repeats are small or free, star coins cap at 30', () => {
+    const st = fresh();
+    const day = '2026-06-02', next = '2026-06-03';
+    expect(giftReward(st, day)).toEqual({ ...GIFT_REWARD_FULL, full: true });
+    expect(giftReward(st, day)).toEqual({ ...GIFT_REWARD_AGAIN, full: false });
+    expect(giftReward(st, next)).toEqual({ ...GIFT_REWARD_FULL, full: true });
+
+    expect(partyReward(st, day, false)).toEqual({ full: true, love: PARTY_REWARD.love, mood: PARTY_REWARD.mood, coins: PARTY_REWARD.coins });
+    expect(partyReward(st, day, false)).toEqual({ full: false, love: 0, mood: 0, coins: 0 });
+    expect(partyReward(st, next, true)).toEqual({ full: true, love: PARTY_REWARD.love, mood: PARTY_REWARD.mood, coins: PARTY_BIRTHDAY_COINS });
+
+    expect(starCoinReward(st, day, 20)).toEqual({ paid: 20, capped: false, left: 10, cap: STAR_DAILY_COIN_CAP });
+    expect(starCoinReward(st, day, 25)).toEqual({ paid: 10, capped: true, left: 0, cap: STAR_DAILY_COIN_CAP });
+    expect(starCoinReward(st, day, 5)).toEqual({ paid: 0, capped: true, left: 0, cap: STAR_DAILY_COIN_CAP });
+    expect(starCoinReward(st, next, 12)).toEqual({ paid: 12, capped: false, left: 18, cap: STAR_DAILY_COIN_CAP });
+  });
+
+  test('old saves normalize daily counters and rotation stays valid', () => {
+    const st = fresh();
+    delete st.daily;
+    st.free.objects = [{ id: 1, type: 'lantern', x: 2, z: 2, rot: 'oops' }];
+    const storage = memStorage();
+    saveState(st, storage, Date.now());
+    const loaded = loadState(storage, new Date(2026, 5, 2, 12));
+    expect(loaded.daily).toEqual({ giftDay: null, giftCount: 0, partyDay: null, partyCount: 0, starDay: null, starCoins: 0 });
+    expect(normalizeDaily({ giftCount: -3, starCoins: '12.9' })).toMatchObject({ giftCount: 0, starCoins: 12 });
+    expect(loaded.free.objects[0].rot).toBe(0);
+    expect(rotateFreeObject(loaded.free, loaded.free.objects[0].id).ok).toBe(true);
   });
 });

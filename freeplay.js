@@ -220,6 +220,15 @@ export function moveFreeObject(free, id, x, z) {
   return { ok: true, reason: '' };
 }
 
+export function rotateFreeObject(free, id, step = Math.PI / 8) {
+  const o = free?.objects?.find(v => v.id === id);
+  if (!o) return { ok: false, reason: 'Предмет не найден' };
+  const cur = Number.isFinite(Number(o.rot)) ? Number(o.rot) : 0;
+  const tau = Math.PI * 2;
+  o.rot = Math.round((((cur + step) % tau) + tau) % tau * 1000) / 1000;
+  return { ok: true, rot: o.rot };
+}
+
 export function removeFreeObject(free, id) {
   const i = free?.objects?.findIndex(v => v.id === id);
   if (i == null || i < 0) return false;
@@ -249,6 +258,12 @@ export function freeBuildHint(tool, type = null) {
   }
   if (tool === 'delete') return 'Нажми на предмет, чтобы убрать его с острова';
   return 'Тяни предмет, чтобы передвинуть его по полянке';
+}
+// hint for the rotate button / R key: shown only when there is something to rotate
+export function freeRotateHint(tool, hasSelection = false) {
+  if (tool === 'add') return '↻ Повернуть — крутит предмет перед установкой';
+  if (tool === 'move') return hasSelection ? '↻ Повернуть — крутит выбранный предмет' : 'Выбери предмет, чтобы его повернуть';
+  return '';
 }
 
 export { GROUND_Y, groundHeightAt, hitsSolid, inRug };
