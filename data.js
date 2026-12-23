@@ -167,6 +167,8 @@ export const ACHIEVEMENTS = [
   { id: 'friendReq1', ico: '📝', t: 'Помощник друзей', d: 'Выполнить первую просьбу друга', test: s => (s.counters.friendReq || 0) >= 1 },
   { id: 'postcard1', ico: '🖼️', t: 'Первая открытка', d: 'Получить открытку от друга', test: s => (s.postcards?.length || 0) >= 1 || (s.counters.postcards || 0) >= 1 },
   { id: 'postcards12', ico: '📮', t: 'Полная коллекция', d: 'Собрать все 12 открыток от друзей', test: s => (s.postcards?.length || 0) >= 12 },
+  { id: 'ending', ico: '🌅', t: 'До встречи!', d: 'Досмотреть финальную сцену и открыть свободный режим', test: s => !!s.flags.endingSeen },
+  { id: 'designer', ico: '🛠️', t: 'Дизайнер полянки', d: 'Добавить или передвинуть предмет в свободном режиме', test: s => (s.counters.placements || 0) >= 1 },
 ];
 
 // ---------- daily quest templates ----------

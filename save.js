@@ -6,6 +6,7 @@ import { clamp, rand01 } from './util.js';
 import { emptyPlots, applyRain, growthInfo } from './farm.js';
 import { createClock, START_MIN } from './clock.js';
 import { normalizeFriendState, normalizePostcards } from './friends.js';
+import { normalizeFreeState } from './freeplay.js';
 
 export const SAVE_KEY = 'hammy-birthday-world-v4';
 export const LEGACY_KEYS = ['hammy-birthday-world-v3'];
@@ -32,7 +33,7 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
       pet: 0, feed: 0, play: 0, gift: 0, clicks: 0, brush: 0, harvest: 0, planted: 0,
       watered: 0, stars: 0, quests: 0, photo: 0, letters: 0, coinsEarned: 0, visits: 0,
       cook: 0, fish: 0, gather: 0, decor: 0, chapters: 0, sleeps: 0, storyDays: 0,
-      friendHugs: 0, friendReq: 0, postcards: 0,
+      friendHugs: 0, friendReq: 0, postcards: 0, placements: 0,
     },
     streak: 0,
     bestStreak: 0,
@@ -46,6 +47,8 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     house: 'classic',
     houseOwned: { classic: true, strawberry: false },
     decor: { lanterns: 0, flowerbeds: 0 },
+    // free mode (unlocked after the ending cutscene): sandbox time/weather/season + editable island props
+    free: normalizeFreeState(null),
     gatherDay: null,
     forageDay: null,
     forageTaken: [],
@@ -78,6 +81,11 @@ function mergeDefaults(state) {
   out.houseOwned = { classic: true, strawberry: false, ...(state.houseOwned || {}) };
   out.house = out.houseOwned[state.house] ? state.house : 'classic';
   out.decor = { lanterns: 0, flowerbeds: 0, ...(state.decor || {}) };
+  out.free = normalizeFreeState(state.free);
+  // old saves from before free mode: a finished story / final party unlocks it (ending is replayed once by main.js)
+  if (out.flags.finalParty && out.flags.endingSeen === undefined) out.flags.endingSeen = false;
+  if ((out.flags.freeModeUnlocked || out.flags.finalParty) && !out.flags.freeModeUnlocked) out.flags.freeModeUnlocked = true;
+  if (!out.flags.freeModeUnlocked) out.free.enabled = false;
   out.forageDay = typeof state.forageDay === 'string' ? state.forageDay : null;
   out.forageTaken = Array.isArray(state.forageTaken) ? state.forageTaken.filter(x => typeof x === 'string').slice(0, 64) : [];
   out.album = Array.isArray(state.album) ? state.album.slice(-6) : [];

@@ -573,6 +573,35 @@ function buildFlowerbed(){
   return g;
 }
 
+// cozy wooden bench with a pastel cushion — placeable in free mode
+function buildBench(){
+  const g=new THREE.Group();
+  const wood=M(0xcf9563,{rough:.85}), woodD=M(0xa9744a,{rough:.9}), cushion=M(PAL.pink,{rough:.7});
+  const seat=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.25,.09,.44),wood)); seat.position.y=.4; g.add(seat);
+  const pad=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.1,.07,.38),cushion)); pad.position.y=.47; g.add(pad);
+  for(let i=0;i<2;i++){ const sl=shadow(new THREE.Mesh(new THREE.BoxGeometry(1.25,.14,.06),wood)); sl.position.set(0,.68+i*.2,-.2); sl.rotation.x=-.12; g.add(sl); }
+  for(const sx of [-1,1]){
+    const legF=shadow(new THREE.Mesh(new THREE.BoxGeometry(.08,.4,.08),woodD)); legF.position.set(sx*.52,.2,.16); g.add(legF);
+    const legB=shadow(new THREE.Mesh(new THREE.BoxGeometry(.08,.72,.08),woodD)); legB.position.set(sx*.52,.36,-.18); g.add(legB);
+    const arm=shadow(new THREE.Mesh(new THREE.BoxGeometry(.08,.07,.46),wood)); arm.position.set(sx*.6,.6,0); g.add(arm);
+  }
+  return g;
+}
+
+// placeable props for free mode (also used for the translucent placement ghost)
+export function buildFreeProp(type){
+  let g;
+  if(type==='lantern'){ g=buildLantern(); g.scale.setScalar(1.35); }
+  else if(type==='flowerbed'){ g=buildFlowerbed(); }
+  else if(type==='tree'){ g=buildTree('round'); g.scale.setScalar(.82); }
+  else if(type==='bush'){ g=buildBush(1.05,false); }
+  else if(type==='rock'){ g=buildRock(.9); }
+  else if(type==='bench'){ g=buildBench(); }
+  else { g=new THREE.Group(); }
+  g.userData.propType=type;
+  return g;
+}
+
 // ---------- lush shrubs & boulders (island dressing) ----------
 function buildBush(scale = 1, blossom = false) {
   const g = new THREE.Group();
@@ -937,10 +966,17 @@ function initFriendAI(scene, f, spot, name, seat = null) {
 function friendTick(W, f, u, time, dt) {
   const ai = u.ai;
   ai.timer -= dt;
+  // ending cutscene: everyone stands in a friendly arc, faces the camera and waves with little hearts
+  if (W._ending) {
+    if (ai.mode !== 'wave' || ai.actionT <= 0) { ai.mode = 'wave'; ai.actionT = ai.actionDur = 1.8; }
+    if (u.endingHeading != null) ai.targetHeading = u.endingHeading;
+    ai._emoteT = (ai._emoteT == null ? .5 + (u.ph % 1) * .7 : ai._emoteT) - dt;
+    if (ai._emoteT <= 0) { ai._emoteT = 1.9 + (u.ph % 1) * .9; showFriendEmote(f, (u.ph % 2) < 1 ? '♥' : '✨'); }
+  }
   // at nightfall the friends gather around the campfire; in the morning they head home
   const night = (W._night || 0) > .35;
-  const campTime = night && !W._party;
-  if (ai.nightMode !== night) {
+  const campTime = night && !W._party && !W._ending;
+  if (ai.nightMode !== night && !W._ending) {
     ai.nightMode = night;
     if (night && u.seat) {
       ai.mode = 'travel'; ai.travelKind = 'camp'; ai.tx = u.seat.x; ai.tz = u.seat.z; ai.timer = 30; ai.actionT = 0;
@@ -952,7 +988,7 @@ function friendTick(W, f, u, time, dt) {
     ai.mode = 'travel'; ai.travelKind = 'camp'; ai.tx = u.seat.x; ai.tz = u.seat.z; ai.timer = 30; ai.actionT = 0;
   }
   // face the hamster when partying, otherwise follow the walk direction
-  if (W._party) {
+  if (W._party && !W._ending) {
     if (ai.mode !== 'dance') { ai.mode = 'dance'; ai.actionT = ai.actionDur = 1.6; }
     ai.targetHeading = Math.atan2((W.hammyPos?.x || 0) - ai.x, (W.hammyPos?.z || 0) - ai.z);
   }
@@ -2237,7 +2273,7 @@ export function buildWorldExtras(scene, W) {
 
 // ---------- assemble world ----------
 export function buildWorld(scene){
-  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],forageNodes:[],winGlows:[],_party:false,_rainy:false,hammyPos:null,
+  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],freeGroup:null,freeLanterns:[],forageNodes:[],winGlows:[],_party:false,_ending:false,_rainy:false,hammyPos:null,
     seasonDressing:null,rainbow:null,ripples:[],campSteam:null,_rainbow:false,_rainbowK:0,_steamK:0,_rainK:0,_rippleK:0,_extrasBuilt:false};
   scene.add(buildGround());
 
@@ -2378,6 +2414,10 @@ export function buildWorld(scene){
     const fb=buildFlowerbed(); fb.position.set(p.x,GROUND_Y,p.z); fb.rotation.y=i*.8; fb.visible=false; scene.add(fb); W.decorFlowerbeds.push(fb);
   });
 
+  // free-mode editable props (rebuilt by main.js from the save; kept in their own group for picking)
+  W.freeGroup=new THREE.Group(); W.freeGroup.name='freeProps'; scene.add(W.freeGroup);
+  W.freeLanterns=[];
+
   // meadow friends (hidden until met in the story)
   // Assign campfire stools in home-angle order so everyone walks to the closest side of the fire.
   const fireOrder=Object.keys(FRIEND_SPOTS).sort((a,b)=>
@@ -2430,7 +2470,7 @@ export function updateWorld(W,time,dt){
     const u=n.userData, k=u.baseScale*(1+Math.sin(time*1.9+u.phase)*.025+(u.hover?.09:0));
     n.scale.setScalar(k); n.rotation.z=Math.sin(time*1.5+u.phase)*.035;
   }
-  for(const l of [...W.lanterns, ...(W.decorLanterns||[])]){
+  for(const l of [...W.lanterns, ...(W.decorLanterns||[]), ...(W.freeLanterns||[])]){
     if(!l.visible)continue;
     const k=.75+Math.sin(time*3+l.userData.ph)*.25;
     l.userData.light.intensity=(.72+nf*.95)*k;

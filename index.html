@@ -68,8 +68,9 @@
 <div id="hud" class="hidden">
   <div class="hud-left pop-ui" aria-label="Состояние Хэмми">
     <div class="hud-when">
-      <span id="tb-clock" title="Игровое время">🕗 08:00</span>
-      <span class="hud-day"><span id="tb-weather" title="Погода">☀️</span><span id="tb-date">—</span></span>
+      <span class="hud-vibe"><span id="tb-vibe-ico" class="hud-vibe-ico">😊</span><span id="tb-vibe" class="hud-vibe-text">Хэмми счастлив!</span></span>
+      <span id="tb-weather" class="hud-mini-ico" title="Погода">☀️</span>
+      <span id="tb-season-ico" class="hud-mini-ico" title="Сезон">🌸</span>
     </div>
     <div class="hud-stats">
       <div class="stat s-love" title="Любовь"><span class="stat-ico">💗</span><div class="bar"><div id="bar-love" style="width:62%"></div></div></div>
@@ -114,6 +115,66 @@
     <div id="finale-text" class="finale-text"></div>
     <button id="finale-btn" class="btn-primary btn-soft">Продолжить играть ♡</button>
   </div>
+</div>
+
+<!-- ===== Ending cutscene farewell card ===== -->
+<div id="ending" class="ending hidden">
+  <div class="ending-card pop-in">
+    <div class="ending-stars">✦ ⋆ ✧ ⋆ ✦</div>
+    <div id="ending-title" class="ending-title">До встречи в свободном режиме!</div>
+    <div id="ending-text" class="ending-text"></div>
+    <button id="ending-btn" class="btn-primary">✨ Войти в свободный режим</button>
+  </div>
+</div>
+
+<!-- ===== Free mode: sandbox time/weather/season + island builder ===== -->
+<div id="free-panel" class="modal hidden">
+  <div class="modal-card free-card pop-in">
+    <button class="modal-close" data-close="free-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">🕰️ Свободный режим</div>
+    <div class="modal-sub">Выбирай время суток, погоду и время года — остров сразу изменится. А ещё украшай полянку: двигай, добавляй и убирай предметы!</div>
+    <div class="free-block">
+      <button id="free-sandbox-toggle" class="free-toggle on">✨ Свободный режим включён</button>
+      <div class="free-label"><span>Время суток</span><span id="free-hour-label" class="free-hour-label">🌅 Рассвет · 06:20</span></div>
+      <div id="free-time-presets" class="free-chips"></div>
+      <input id="free-hour-range" class="free-range" type="range" min="0" max="1439" step="5" value="540" aria-label="Время суток">
+    </div>
+    <div class="free-block">
+      <div class="free-label"><span>Погода</span></div>
+      <div id="free-weather-list" class="free-chips"></div>
+    </div>
+    <div class="free-block">
+      <div class="free-label"><span>Время года</span></div>
+      <div id="free-season-list" class="free-chips"></div>
+    </div>
+    <div class="free-block free-edit-block">
+      <div class="free-edit-head">
+        <div class="free-edit-copy">
+          <b>🛠️ Редактор острова</b>
+          <small>Перетаскивай предметы, добавляй новые из каталога и убирай лишние — как в Sims!</small>
+        </div>
+        <button id="free-edit-btn" class="btn-primary btn-soft free-edit-btn">🛠️ Редактировать остров</button>
+      </div>
+    </div>
+    <div id="free-note" class="modal-sub small-note"></div>
+  </div>
+</div>
+
+<!-- ===== Island builder bar (build mode) ===== -->
+<div id="build-bar" class="build-bar hidden" role="toolbar" aria-label="Редактор острова">
+  <div class="build-top">
+    <div id="build-tools" class="build-tools">
+      <button class="build-tool on" data-tool="move">✋ Двигать</button>
+      <button class="build-tool" data-tool="add">➕ Добавить</button>
+      <button class="build-tool" data-tool="delete">🗑️ Убрать</button>
+    </div>
+    <div class="build-side">
+      <button id="build-undo" class="btn-mini ghost build-undo" disabled>↩️ Отменить</button>
+      <button class="build-tool build-exit" data-tool="exit">✓ Готово</button>
+    </div>
+  </div>
+  <div id="build-catalog" class="build-catalog hidden"></div>
+  <div id="build-hint" class="build-hint">Тяни предмет, чтобы передвинуть его по полянке</div>
 </div>
 
 <!-- ===== Achievements panel ===== -->
@@ -172,6 +233,7 @@
           <button class="menu-tile" data-menu="journal"><span class="mi">📖</span><b>Дневничок</b><small>наша история</small></button>
           <button class="menu-tile" data-menu="stargame"><span class="mi">🌟</span><b>Звёздный дождь</b><small>мини-игра</small></button>
           <button class="menu-tile" data-menu="party"><span class="mi">🎂</span><b>Праздник</b><small>устроить просто так</small></button>
+          <button class="menu-tile" data-menu="free" id="menu-free-tile"><span class="mi">🕰️</span><b>Свободный режим</b><small id="menu-free-note">откроется после финала</small></button>
         </div>
       </section>
     </div>

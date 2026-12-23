@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { buildHamster } from './hamster.js';
 import { renderPortraits } from './portraits.js';
-import { buildWorld, updateWorld, buildWorldExtras, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow } from './world.js';
+import { buildWorld, updateWorld, buildWorldExtras, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow, buildFreeProp } from './world.js';
 import { sampleAtmosphere } from './atmosphere.js';
 import {
   VIEW_DEFAULT, defaultView, wrapYaw, clampPitch, clampZoom, orbitOffset,
@@ -16,6 +16,15 @@ import {
   formatDateRu, formatDateShortRu, formatBirthday, parseDateParam, parseHourParam, daysInMonth, clampBirthday,
   MONTHS_NOM, MONTHS_GEN, SEASON_RU, WEATHER_ICO, WEATHER_RU, rainbowAfterRain,
 } from './dates.js';
+import {
+  FREE_TIME_PRESETS, FREE_WEATHERS, FREE_SEASONS, FREE_PROP_LIST, FREE_PROPS, FREE_MAX_OBJECTS,
+  normalizeFreeState, canPlaceFreeObject, addFreeObject, moveFreeObject, removeFreeObject,
+  seedFreeObjects, menuWhenLabel, timePresetByMins, hudVibe, freeBuildHint,
+} from './freeplay.js';
+import {
+  endingScene, endingFormation, ENDING_CARD_TITLE, ENDING_CARD_TEXT, ENDING_BUTTON, ENDING_CAMERA,
+} from './ending.js';
+import { clockPart } from './clock.js';
 import {
   FRIEND_IDS, POSTCARDS, FRIEND_PS, postcardById, postcardsByFriend, affinityLevel, friendStats,
   ensureFriends, ensureFriendDay, friendReqProgress, hugFriend as hugFriendState,
@@ -103,6 +112,9 @@ const G = {
   letterBody: '', letterPS: null, friendId: null, frozen: false,
   qLow: false, qAutoLow: false, effectiveQuality: 'auto', qWin: { frames: 0, total: 0 },
   loadStages: [],
+  // ending cutscene + island builder (free mode)
+  endingActive: false, endingCardOpen: false,
+  freeEdit: { active: false, tool: 'move', addType: null, addRot: 0, selectedId: null, drag: null, undo: [], ghostPos: null, ghostOk: false, ghostReason: '' },
 };
 const HOME = new THREE.Vector3(LAYOUT_HOME.x, LAYOUT_HOME.y, LAYOUT_HOME.z);
 // world-space spot just in front of the cottage door (house is scaled 1.12 and rotated LAYOUT_HOUSE.rot)
@@ -515,6 +527,24 @@ function setView(v = {}, instant = true) {
   if (instant) snapCamera();
 }
 function updateCamera(dt) {
+  // ending cutscene: cinematic sweep around the gathering in front of the cottage
+  if (G.endingActive) {
+    const C = ENDING_CAMERA, tt = performance.now() / 1000;
+    const k = clamp((performance.now() - (G.endingStartT || 0)) / 1700, 0, 1), e = ease(k);
+    const az = C.az + Math.sin(tt * C.speed) * C.sway * (.35 + e * .65);
+    const rad = C.radius - e * C.push;
+    _camT.set(
+      C.fx + Math.sin(az) * rad,
+      C.height + Math.sin(tt * C.speed * 1.3) * .09 - e * .3,
+      C.fz + Math.cos(az) * rad,
+    );
+    const damp = 1 - Math.pow(.012, dt);
+    camera.position.lerp(_camT, k < 1 ? Math.max(damp, .08) : damp);
+    camera.lookAt(C.fx, C.fy, C.fz);
+    skyDome.position.copy(camera.position);
+    stars.position.copy(camera.position);
+    return;
+  }
   // orbit inertia after a flick (decays quickly so the view settles)
   if (!CAM.dragging && !CAM.resetting && (CAM.yawVel || CAM.pitchVel)) {
     CAM.yaw = wrapYaw(CAM.yaw + CAM.yawVel * dt);
@@ -579,21 +609,41 @@ function effectiveNow() {
     HOUR_OVERRIDE != null ? Math.round((HOUR_OVERRIDE % 1) * 60) : real.getMinutes(), 0, 0);
   return d;
 }
+// =================== FREE MODE HELPERS ===================
+// Free mode ("Свободный режим") unlocks after the ending cutscene. While its sandbox toggle is on,
+// time of day / weather / season come from save.free (the day counter still advances on sleep).
+function freeOn() {
+  const s = G.state;
+  return !!(s && s.flags?.freeModeUnlocked && s.free?.enabled);
+}
+function freeUnlocked() { return !!(G.state && G.state.flags?.freeModeUnlocked); }
+function freeHourMins() {
+  const s = G.state;
+  if (!s) return 8 * 60;
+  return (freeOn() && Number.isFinite(s.free?.hour)) ? s.free.hour : s.clock.mins;
+}
+function freeEffClock() {
+  const s = G.state;
+  if (!s) return { day: 1, mins: 8 * 60 };
+  return { day: s.clock.day, mins: freeHourMins() };
+}
 function refreshCalendar() {
   const s = G.state;
   const rn = effectiveNow();
   G.realNow = rn; G.realKey = toDayKey(rn);
   const bday = s ? s.birthday : CONFIG.defaultBirthday;
   G.isRealBirthday = isBirthdayOn(rn, bday);
+  const useFree = freeOn();
   let gd;
   if (s) {
     const base = s.baseDate || toDayKey(new Date(s.createdAt || Date.now()));
-    gd = gameDateFor(s.clock, base);
+    gd = gameDateFor(useFree ? { day: s.clock.day, mins: s.free.hour } : s.clock, base);
     G.clock = s.clock;
-    G.dayT = s.clock.mins / 60;
+    G.dayT = (useFree ? s.free.hour : s.clock.mins) / 60;
   } else {
     gd = new Date(rn.getTime());
     G.clock = null;
+    G.dayT = gd.getHours() + gd.getMinutes() / 60;
   }
   G.date = gd;
   G.todayKey = toDayKey(gd);
@@ -601,10 +651,11 @@ function refreshCalendar() {
   G.isBirthday = G.isRealBirthday;          // the real-life birthday is THE key celebration
   G.gameIsBirthday = isBirthdayOn(gd, bday); // in-game calendar match (decorative)
   G.daysTo = daysUntilBirthday(rn, bday);
-  G.weather = weatherFor(gd, G.isRealBirthday || G.gameIsBirthday);
+  const naturalWeather = weatherFor(gd, G.isRealBirthday || G.gameIsBirthday);
+  G.weather = (useFree && s.free.weather) ? s.free.weather : naturalWeather;
   const yday = new Date(gd.getFullYear(), gd.getMonth(), gd.getDate() - 1, 12);
   G.prevWeather = weatherFor(yday, false);
-  G.season = seasonOf(gd);
+  G.season = (useFree && s.free.season) ? s.free.season : seasonOf(gd);
   W._rainy = G.weather === 'rain';
   W._rainbow = rainbowAfterRain(G.weather, G.prevWeather);
   if (W.seasonDressing) W.seasonDressing.setSeason(G.season);
@@ -658,15 +709,26 @@ function syncHUD() {
     (m.tone === 'good' ? good : bad).push(`<span class="moodlet ${m.tone}">${m.ico} ${m.text}</span>`);
   }
   $('#moodlets').innerHTML = [...bad.slice(0, 3), ...good.slice(0, 2)].join('');
-  // top info
+  // top info: a caring vibe line instead of game clock/date, plus weather & season icons
   const seasonIco = { winter: '❄️', spring: '🌸', summer: '☀️', autumn: '🍂' }[G.season] || '🌿';
   $('#hud-season').textContent = `${seasonIco} ${capName(SEASON_RU[G.season] || '')}`;
   $('#hud-coins b').textContent = s.coins;
-  $('#tb-date').textContent = formatDateShortRu(G.date);
-  $('#tb-date').title = `${formatDateRu(G.date)} · игровой день ${s.clock.day}`;
-  if ($('#tb-clock')) $('#tb-clock').textContent = `🕗 ${clockHHMM(s.clock)}`;
-  $('#tb-weather').textContent = WEATHER_ICO[G.weather] || '☀️';
-  $('#tb-weather').title = WEATHER_RU[G.weather] || '';
+  const sandbox = freeOn();
+  const nightish = G.night || (sandbox && (s.free.hour >= 21 * 60 || s.free.hour < 5 * 60));
+  const vibe = hudVibe({ stats: s.stats, night: nightish, freeActive: sandbox });
+  const vIco = $('#tb-vibe-ico'), vTxt = $('#tb-vibe');
+  if (vIco) vIco.textContent = vibe.ico;
+  if (vTxt) { vTxt.textContent = vibe.text; vTxt.title = vibe.text; }
+  const wEl = $('#tb-weather');
+  if (wEl) {
+    wEl.textContent = WEATHER_ICO[G.weather] || '☀️';
+    wEl.title = (WEATHER_RU[G.weather] || 'Погода') + (sandbox && s.free.weather ? ' · выбрано в свободном режиме' : '');
+  }
+  const sIcoEl = $('#tb-season-ico');
+  if (sIcoEl) {
+    sIcoEl.textContent = seasonIco;
+    sIcoEl.title = (SEASON_RU[G.season] || '') + (sandbox && s.free.season ? ' · выбрано в свободном режиме' : '');
+  }
   $('#tb-streak').textContent = '🔥 ' + (s.streak || 0);
   // menu tiles notes
   const ready = readyCount(s, G.date), planted = s.plots.filter(Boolean).length;
@@ -677,7 +739,14 @@ function syncHUD() {
   const storyNote = $('#menu-story-note');
   if (storyNote) storyNote.textContent = s.story.done ? 'история пройдена ✓' : (isStoryDay(s.clock.day) ? `день ${s.clock.day}: ${ch?.title || ''}` : `день ${s.clock.day} · песочница`);
   const menuClock = $('#menu-clock');
-  if (menuClock) menuClock.textContent = `День ${s.clock.day} · ${clockHHMM(s.clock)}`;
+  if (menuClock) {
+    const part = { morning: 'утро', day: 'день', evening: 'вечер', night: 'ночь' }[clockPart(freeEffClock())] || 'день';
+    menuClock.textContent = sandbox ? `Свободный режим · ${part}` : menuWhenLabel(s.clock);
+  }
+  const freeNote = $('#menu-free-note');
+  if (freeNote) freeNote.textContent = s.flags?.freeModeUnlocked ? (sandbox ? 'время, погода и остров' : 'выбрать время и погоду') : 'откроется после финала';
+  const freeTile = $('#menu-free-tile');
+  if (freeTile) freeTile.classList.toggle('locked', !s.flags?.freeModeUnlocked);
   const houseNote = $('#menu-house-note');
   if (houseNote) houseNote.textContent = (s.house === 'strawberry' && s.houseOwned?.strawberry) ? 'сейчас: клубничный 🍓' : (s.houseOwned?.strawberry ? 'классический (есть 🍓)' : 'классический домик');
   const decorNote = $('#menu-decor-note');
@@ -778,11 +847,435 @@ function syncWorld() {
   // purchased decor
   if (W.decorLanterns) W.decorLanterns.forEach((l, i) => { l.visible = i < (s.decor?.lanterns || 0); });
   if (W.decorFlowerbeds) W.decorFlowerbeds.forEach((fb, i) => { fb.visible = i < (s.decor?.flowerbeds || 0); });
-  hammy.setAccessory({ scarf: G.season === 'winter' || G.weather === 'snow', hat: G.isBirthday || G.phase === 'celebrate' });
-  const party = G.phase === 'celebrate' || G.isBirthday;
+  hammy.setAccessory({ scarf: G.season === 'winter' || G.weather === 'snow', hat: (G.isBirthday && !G.endingActive) || G.phase === 'celebrate' });
+  const ending = !!G.endingActive;
+  const party = (G.phase === 'celebrate' || G.isBirthday) && !ending;
+  W._ending = ending;
   W._party = party;
   W.balloonCluster.visible = party;
   for (const b of W.balloons) b.scale.setScalar(party ? 1 : .0001);
+  syncFreeProps();
+}
+
+// =================== FREE MODE: SANDBOX + ISLAND BUILDER ===================
+let freeRing = null, freeGhost = null, freeGhostType = null;
+const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -GROUND_Y);
+const _groundHit = new THREE.Vector3();
+
+function ensureFreeHelpers() {
+  if (freeRing) return;
+  freeRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1, .055, 8, 40),
+    new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: .92, depthWrite: false, depthTest: false }),
+  );
+  freeRing.rotation.x = -Math.PI / 2;
+  freeRing.renderOrder = 6;
+  freeRing.visible = false;
+  scene.add(freeRing);
+}
+function clearFreeGhost() {
+  if (G.freeEdit) G.freeEdit.ghostPos = null;
+  if (!freeGhost) { freeGhostType = null; return; }
+  scene.remove(freeGhost);
+  freeGhost.traverse(o => {
+    if (o.isMesh) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material && o.material.dispose) o.material.dispose();
+    }
+  });
+  freeGhost = null; freeGhostType = null;
+}
+function setFreeGhost(type) {
+  if (freeGhostType === type) return;
+  clearFreeGhost();
+  if (!type || !FREE_PROPS[type]) return;
+  freeGhostType = type;
+  freeGhost = buildFreeProp(type);
+  freeGhost.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false; o.receiveShadow = false;
+      o.material = o.material.clone();
+      o.material.transparent = true; o.material.opacity = .62; o.material.depthWrite = false;
+    }
+    if (o.isLight) o.intensity = 0;
+  });
+  freeGhost.visible = false;
+  scene.add(freeGhost);
+}
+
+// rebuilds the editable 3D props from save.free.objects (cheap signature check avoids per-frame work)
+function syncFreeProps() {
+  const s = G.state; if (!s || !W.freeGroup) return;
+  ensureFreeHelpers();
+  const list = s.free && Array.isArray(s.free.objects) ? s.free.objects : [];
+  const sig = JSON.stringify(list);
+  if (W._freeSig === sig) return;
+  W._freeSig = sig;
+  W.freeGroup.clear();
+  W.freeLanterns = [];
+  for (const o of list) {
+    if (!FREE_PROPS[o.type]) continue;
+    const g = buildFreeProp(o.type);
+    g.position.set(o.x, groundHeightAt(o.x, o.z), o.z);
+    g.rotation.y = o.rot || 0;
+    g.userData.freeId = o.id;
+    g.userData.propType = o.type;
+    W.freeGroup.add(g);
+    if (o.type === 'lantern') W.freeLanterns.push(g);
+  }
+  updateFreeRing();
+}
+
+function pointerNdc(e) {
+  const r = canvas.getBoundingClientRect();
+  return m2.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+}
+function groundPointAt(e) {
+  ray.setFromCamera(pointerNdc(e), camera);
+  if (!ray.ray.intersectPlane(_groundPlane, _groundHit)) return null;
+  return { x: _groundHit.x, z: _groundHit.z };
+}
+function pickFreePropAt(e) {
+  if (!W.freeGroup || !W.freeGroup.children.length) return null;
+  ray.setFromCamera(pointerNdc(e), camera);
+  const hits = ray.intersectObjects(W.freeGroup.children, true);
+  for (const h of hits) {
+    let o = h.object;
+    while (o && !o.userData.freeId) o = o.parent;
+    if (o && o.userData.freeId) return { id: o.userData.freeId, mesh: o, propType: o.userData.propType };
+  }
+  return null;
+}
+
+function isBuildMode() { return !!(G.state && G.freeEdit?.active && G.state.flags?.freeModeUnlocked); }
+function buildHintFor() {
+  const fe = G.freeEdit;
+  if (fe.tool === 'add') return `${freeBuildHint('add', fe.addType)} · R — повернуть`;
+  if (fe.tool === 'delete') return freeBuildHint('delete');
+  return 'Тяни предмет, чтобы передвинуть его по полянке · нажми, чтобы выбрать';
+}
+function updateFreeRing() {
+  ensureFreeHelpers();
+  const fe = G.freeEdit, s = G.state, ring = freeRing;
+  if (!ring) return;
+  if (!fe?.active || !s) { ring.visible = false; return; }
+  if (fe.tool === 'add' && freeGhost && freeGhost.visible && fe.ghostPos) {
+    const r = FREE_PROPS[fe.addType]?.r || .7;
+    ring.visible = true;
+    ring.position.set(fe.ghostPos.x, groundHeightAt(fe.ghostPos.x, fe.ghostPos.z) + .05, fe.ghostPos.z);
+    ring.scale.setScalar(r);
+    ring.material.color.setHex(fe.ghostOk ? 0x7be0a3 : 0xff7b8a);
+    return;
+  }
+  if (fe.drag && fe.drag.moved) {
+    const r = FREE_PROPS[fe.drag.type]?.r || .7;
+    ring.visible = true;
+    ring.position.set(fe.drag.px, groundHeightAt(fe.drag.px, fe.drag.pz) + .06, fe.drag.pz);
+    ring.scale.setScalar(r);
+    ring.material.color.setHex(fe.drag.ok ? 0x7be0a3 : 0xff7b8a);
+    return;
+  }
+  const obj = fe.selectedId ? s.free?.objects?.find(o => o.id === fe.selectedId) : null;
+  if (obj) {
+    const r = FREE_PROPS[obj.type]?.r || .7;
+    ring.visible = true;
+    ring.position.set(obj.x, groundHeightAt(obj.x, obj.z) + .05, obj.z);
+    ring.scale.setScalar(r);
+    ring.material.color.setHex(0xffb347);
+  } else ring.visible = false;
+}
+
+function syncBuildUndo() {
+  const b = $('#build-undo');
+  if (b) b.disabled = !(G.freeEdit?.undo?.length > 0);
+}
+function pushFreeUndo() {
+  const s = G.state, fe = G.freeEdit; if (!s || !fe) return;
+  fe.undo.push({ objects: JSON.parse(JSON.stringify(s.free.objects || [])), nextId: s.free.nextId || 1 });
+  if (fe.undo.length > 20) fe.undo.shift();
+  syncBuildUndo();
+}
+function afterFreeEdit() {
+  syncFreeProps();
+  checkAch();
+  syncHUD();
+  saveNow();
+  syncBuildUndo();
+  updateFreeRing();
+}
+function undoFreeEdit() {
+  const s = G.state, fe = G.freeEdit; if (!s || !fe?.undo?.length) return;
+  const snap = fe.undo.pop();
+  s.free.objects = snap.objects; s.free.nextId = snap.nextId;
+  fe.selectedId = null; fe.drag = null;
+  afterFreeEdit();
+  const hint = $('#build-hint'); if (hint) hint.textContent = buildHintFor();
+  audio.pop();
+  toast('↩️ Отменили последнее изменение', 1500);
+}
+function commitFreePlace(type, x, z, rot = 0) {
+  const s = G.state; if (!s || !FREE_PROPS[type]) return { ok: false, reason: 'Неизвестный предмет' };
+  const chk = canPlaceFreeObject(s.free.objects, type, x, z);
+  if (!chk.ok) { toast('🚫 ' + chk.reason, 1800); audio.pop(); return { ok: false, reason: chk.reason }; }
+  pushFreeUndo();
+  const res = addFreeObject(s.free, type, x, z, rot);
+  if (res.ok) {
+    s.counters.placements = (s.counters.placements || 0) + 1;
+    afterFreeEdit();
+    audio.bell();
+  }
+  return res;
+}
+
+function setBuildTool(tool) {
+  const fe = G.freeEdit; if (!fe) return;
+  if (!['move', 'add', 'delete'].includes(tool)) tool = 'move';
+  fe.tool = tool; fe.selectedId = null; fe.drag = null;
+  if (tool === 'add') {
+    if (!fe.addType || !FREE_PROPS[fe.addType]) fe.addType = FREE_PROP_LIST[0].id;
+    setFreeGhost(fe.addType);
+    if (freeGhost) { freeGhost.visible = false; freeGhost.rotation.y = fe.addRot || 0; }
+  } else clearFreeGhost();
+  $$('#build-tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+  const cat = $('#build-catalog');
+  if (cat) {
+    cat.classList.toggle('hidden', tool !== 'add');
+    if (tool === 'add') cat.innerHTML = FREE_PROP_LIST.map(p => `<button class="build-cat${p.id === fe.addType ? ' on' : ''}" data-prop="${p.id}" title="${esc(p.desc)}"><span>${p.ico}</span><b>${esc(p.name)}</b></button>`).join('');
+  }
+  const hint = $('#build-hint'); if (hint) hint.textContent = buildHintFor();
+  updateFreeRing();
+  syncBuildUndo();
+}
+function enterBuildMode(tool = 'move') {
+  const s = G.state;
+  if (!s || !s.flags?.freeModeUnlocked) { openFreePanel(); return; }
+  if (G.endingActive) return;
+  closeAllModals(); hideBubble(); hideForageTip();
+  const fe = G.freeEdit;
+  fe.active = true; fe.drag = null; fe.selectedId = null; fe.undo = []; fe.addRot = 0; fe.ghostPos = null;
+  setBuildTool(tool || 'move');
+  const bar = $('#build-bar'); if (bar) bar.classList.remove('hidden');
+  const hud = $('#hud'); if (hud) hud.classList.add('building');
+  audio.pop();
+  toast('🛠️ Режим дизайнера: двигай, добавляй и убирай предметы на острове', 2800);
+}
+function exitBuildMode() {
+  const fe = G.freeEdit; if (!fe) return;
+  fe.active = false; fe.drag = null; fe.selectedId = null; fe.undo = [];
+  clearFreeGhost();
+  const bar = $('#build-bar'); if (bar) bar.classList.add('hidden');
+  const hud = $('#hud'); if (hud) hud.classList.remove('building');
+  updateFreeRing();
+  if (canvas.style.cursor && canvas.style.cursor !== 'grabbing') canvas.style.cursor = '';
+  audio.pop();
+}
+function tryStartBuildDrag(e) {
+  const fe = G.freeEdit, s = G.state; if (!fe?.active || !s) return false;
+  if (fe.tool !== 'move') return false;
+  const hit = pickFreePropAt(e); if (!hit) return false;
+  const obj = s.free.objects.find(o => o.id === hit.id); if (!obj) return false;
+  const gp = groundPointAt(e);
+  fe.selectedId = hit.id;
+  fe.drag = {
+    id: obj.id, type: obj.type,
+    offX: gp ? obj.x - gp.x : 0, offZ: gp ? obj.z - gp.z : 0,
+    sx: e.clientX, sy: e.clientY, moved: false,
+    px: obj.x, pz: obj.z, ok: true, reason: '',
+  };
+  if (dragState) dragState.buildDrag = true;
+  updateFreeRing();
+  return true;
+}
+function updateBuildDrag(e) {
+  const fe = G.freeEdit, s = G.state, d = fe?.drag; if (!d || !s) return;
+  if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 5) d.moved = true;
+  if (!d.moved) return;
+  const p = groundPointAt(e); if (!p) return;
+  const x = p.x + d.offX, z = p.z + d.offZ;
+  d.px = x; d.pz = z;
+  const chk = canPlaceFreeObject(s.free.objects, d.type, x, z, d.id);
+  d.ok = chk.ok; d.reason = chk.reason;
+  const mesh = W.freeGroup?.children.find(m => m.userData.freeId === d.id);
+  if (mesh) { mesh.position.set(x, groundHeightAt(x, z) + .08, z); mesh.scale.setScalar(1.07); }
+  const prop = FREE_PROPS[d.type];
+  const hint = $('#build-hint');
+  if (hint) hint.textContent = chk.ok ? `${prop.ico} ${prop.name} — отпусти, чтобы поставить здесь` : '🚫 ' + chk.reason;
+  updateFreeRing();
+}
+function finishBuildDrag(cancelled) {
+  const fe = G.freeEdit, s = G.state, d = fe?.drag;
+  fe.drag = null;
+  if (!d || !s) { updateFreeRing(); return; }
+  if (!d.moved) {
+    if (!cancelled) { fe.selectedId = d.id; audio.pop(); }
+    syncFreeProps(); updateFreeRing();
+    return;
+  }
+  const obj = s.free.objects.find(o => o.id === d.id);
+  if (!cancelled && d.ok && obj) {
+    const nx = Math.round(d.px * 100) / 100, nz = Math.round(d.pz * 100) / 100;
+    if (Math.abs(obj.x - nx) > .009 || Math.abs(obj.z - nz) > .009) {
+      pushFreeUndo();
+      moveFreeObject(s.free, d.id, d.px, d.pz);
+      s.counters.placements = (s.counters.placements || 0) + 1;
+      afterFreeEdit();
+      fe.selectedId = d.id;
+      audio.pop();
+    } else syncFreeProps();
+  } else {
+    if (!cancelled && d.reason) toast('🚫 ' + d.reason, 1800);
+    syncFreeProps();
+    audio.pop();
+  }
+  const hint = $('#build-hint'); if (hint) hint.textContent = buildHintFor();
+  updateFreeRing();
+}
+function updateGhostAt(e) {
+  const fe = G.freeEdit, s = G.state;
+  if (!fe?.active || fe.tool !== 'add' || !s) return;
+  if (freeGhostType !== fe.addType) setFreeGhost(fe.addType);
+  if (!freeGhost) return;
+  const p = groundPointAt(e);
+  const hint = $('#build-hint');
+  if (!p) {
+    freeGhost.visible = false; fe.ghostPos = null; fe.ghostOk = false;
+    if (hint) hint.textContent = buildHintFor();
+    updateFreeRing(); return;
+  }
+  freeGhost.visible = true;
+  freeGhost.position.set(p.x, groundHeightAt(p.x, p.z) + .04, p.z);
+  freeGhost.rotation.y = fe.addRot || 0;
+  fe.ghostPos = { x: p.x, z: p.z };
+  const chk = canPlaceFreeObject(s.free.objects, fe.addType, p.x, p.z);
+  fe.ghostOk = chk.ok; fe.ghostReason = chk.reason;
+  if (hint) hint.textContent = chk.ok ? buildHintFor() : ('🚫 ' + chk.reason);
+  updateFreeRing();
+}
+function handleBuildTap(e) {
+  const fe = G.freeEdit, s = G.state; if (!fe || !s) return;
+  if (fe.tool === 'delete') {
+    const hit = pickFreePropAt(e);
+    if (hit) {
+      pushFreeUndo();
+      removeFreeObject(s.free, hit.id);
+      if (fe.selectedId === hit.id) fe.selectedId = null;
+      s.counters.placements = (s.counters.placements || 0) + 1;
+      afterFreeEdit();
+      toast('🗑️ Предмет убран с острова — можно вернуть кнопкой «Отменить»', 1800);
+      audio.pop();
+    } else toast('Нажми на предмет, чтобы убрать его с острова', 1600);
+    return;
+  }
+  if (fe.tool === 'add') {
+    const p = groundPointAt(e); if (!p) return;
+    const res = commitFreePlace(fe.addType, p.x, p.z, fe.addRot || 0);
+    // after a successful placement hide the ghost (it would always overlap the fresh prop)
+    // until the pointer moves again
+    if (res && res.ok) {
+      if (freeGhost) freeGhost.visible = false;
+      fe.ghostPos = null; fe.ghostOk = false;
+      const hint = $('#build-hint'); if (hint) hint.textContent = buildHintFor();
+      updateFreeRing();
+    } else updateGhostAt(e);
+    return;
+  }
+  const hit = pickFreePropAt(e);
+  fe.selectedId = hit ? hit.id : null;
+  const hint = $('#build-hint');
+  if (hint) {
+    if (hit) {
+      const obj = s.free.objects.find(o => o.id === hit.id);
+      const prop = obj && FREE_PROPS[obj.type];
+      hint.textContent = prop ? `${prop.ico} ${prop.name} выбран — тяни, чтобы передвинуть` : buildHintFor();
+    } else hint.textContent = buildHintFor();
+  }
+  updateFreeRing();
+}
+
+// ----- free mode panel: time of day / weather / season -----
+function renderFreePanel() {
+  const s = G.state, f = s?.free; if (!f || !$('#free-panel')) return;
+  const unlocked = !!s.flags?.freeModeUnlocked;
+  $('#free-panel').classList.toggle('locked', !unlocked);
+  const tg = $('#free-sandbox-toggle');
+  if (tg) {
+    tg.classList.toggle('on', !!f.enabled);
+    tg.textContent = f.enabled ? '✨ Свободный режим включён' : '🕊️ Включить свободный режим';
+    tg.disabled = !unlocked;
+  }
+  const curPreset = timePresetByMins(f.hour);
+  const timeBox = $('#free-time-presets');
+  if (timeBox) timeBox.innerHTML = FREE_TIME_PRESETS.map(p =>
+    `<button class="free-chip${curPreset.id === p.id ? ' on' : ''}" data-free-time="${p.mins}"${unlocked ? '' : ' disabled'}><span>${p.ico}</span><b>${p.name}</b></button>`).join('');
+  const range = $('#free-hour-range');
+  if (range) { range.value = String(f.hour); range.disabled = !unlocked; }
+  const lab = $('#free-hour-label');
+  if (lab) lab.textContent = `${curPreset.ico} ${curPreset.name} · ${clockHHMM({ mins: f.hour })}`;
+  const wBox = $('#free-weather-list');
+  if (wBox) wBox.innerHTML =
+    `<button class="free-chip${f.weather == null ? ' on' : ''}" data-free-weather=""${unlocked ? '' : ' disabled'}><span>🌿</span><b>Как в природе</b></button>` +
+    FREE_WEATHERS.map(w => `<button class="free-chip${f.weather === w.id ? ' on' : ''}" data-free-weather="${w.id}"${unlocked ? '' : ' disabled'}><span>${w.ico}</span><b>${w.name}</b></button>`).join('');
+  const sBox = $('#free-season-list');
+  if (sBox) sBox.innerHTML =
+    `<button class="free-chip${f.season == null ? ' on' : ''}" data-free-season=""${unlocked ? '' : ' disabled'}><span>🌿</span><b>Как в природе</b></button>` +
+    FREE_SEASONS.map(v => `<button class="free-chip${f.season === v.id ? ' on' : ''}" data-free-season="${v.id}"${unlocked ? '' : ' disabled'}><span>${v.ico}</span><b>${v.name}</b></button>`).join('');
+  const note = $('#free-note');
+  if (note) note.textContent = unlocked
+    ? `Предметов на острове: ${f.objects.length} из ${FREE_MAX_OBJECTS}. Время, погода и сезон применяются сразу; день идёт своим ходом, пока включён свободный режим.`
+    : '🔒 Свободный режим откроется после финальной сцены истории.';
+  const editBtn = $('#free-edit-btn');
+  if (editBtn) editBtn.disabled = !unlocked;
+}
+function openFreePanel() {
+  const s = G.state; if (!s || G.phase !== 'free') return;
+  if (!s.flags?.freeModeUnlocked) {
+    toast('🔒 Свободный режим откроется после финальной сцены истории ✨', 2800);
+    audio.pop();
+    return;
+  }
+  closeModal('#menu');
+  renderFreePanel();
+  openModal('#free-panel');
+}
+function applyFreeModeChange(opts = {}) {
+  const s = G.state; if (!s) return;
+  refreshCalendar();
+  syncWeather();
+  if (W.drift) W.drift.setSeason(G.season);
+  if (W.seasonDressing) W.seasonDressing.setSeason(G.season);
+  if (freeOn() && (G.night || hammyInside)) {
+    G.night = false; nightLightsOn = false; document.body.classList.remove('night');
+    if (hammyInside) wakeAtHome();
+  }
+  syncWorld();
+  updateDayNight(0);
+  syncHUD();
+  saveNow();
+  if (opts.panel !== false) renderFreePanel();
+}
+function setFreeEnabled(on) {
+  const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
+  s.free.enabled = !!on;
+  applyFreeModeChange();
+  toast(s.free.enabled ? '✨ Свободный режим включён — время, погода и сезон твои!' : '🕊️ Вернули природный ход времени', 2400);
+}
+function setFreeHour(mins) {
+  const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
+  s.free.hour = clamp(Math.round(Number(mins) || 0), 0, 1439);
+  s.free.enabled = true;
+  applyFreeModeChange();
+}
+function setFreeWeather(id) {
+  const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
+  s.free.weather = FREE_WEATHERS.some(w => w.id === id) ? id : null;
+  s.free.enabled = true;
+  applyFreeModeChange();
+}
+function setFreeSeason(id) {
+  const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
+  s.free.season = FREE_SEASONS.some(v => v.id === id) ? id : null;
+  s.free.enabled = true;
+  applyFreeModeChange();
 }
 
 // =================== ACHIEVEMENTS / LEVELS ===================
@@ -852,7 +1345,7 @@ function closeModal(id) {
   audio.pop();
 }
 function anyOverlayOpen() {
-  return !!document.querySelector('.modal:not(.hidden), #finale:not(.hidden), #photo-card:not(.hidden), #stargame:not(.hidden)') || G.vnOpen;
+  return !!document.querySelector('.modal:not(.hidden), #finale:not(.hidden), #ending:not(.hidden), #photo-card:not(.hidden), #stargame:not(.hidden)') || G.vnOpen;
 }
 
 // =================== START SCREEN ===================
@@ -2122,6 +2615,7 @@ function slotForHour(h) { if (h < SLOT_START_HOUR) return 'morning'; if (h < SLO
 async function runStorySlot(slot, opts = {}) {
   const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy) return null;
   if (realBdayPending() && !opts.noBday) { realBdayFlow(); return null; }
+  if (freeOn() && s.story.done) return null; // free sandbox: no automatic story scenes
   const day = s.clock.day, key = sceneKey(day, slot);
   if (s.story.played[key] && !opts.force) return null;
   let scene = null, ch = null;
@@ -2157,8 +2651,10 @@ async function runStorySlot(slot, opts = {}) {
   return res;
 }
 function runPendingSlotsOnStart() {
-  const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy || G.endingActive) return;
   if (realBdayPending()) { realBdayFlow(); return; }
+  if (s.flags.finalParty && !s.flags.endingSeen) { runEndingCutscene(); return; }
+  if (freeOn() && s.story.done) return;
   runStorySlot(slotForHour(G.dayT));
 }
 
@@ -2167,6 +2663,8 @@ function runPendingSlotsOnStart() {
 function updateDayNight(dt) {
   const P = sampleAtmosphere(G.dayT, G.weather);
   const day = P.daylight, nf = P.stars;
+  // the ending cutscene keeps the sunset palette until it finishes
+  // (free sandbox night presets keep the hamster awake: sandbox never sends them to bed)
 
   // sky dome, background, fog
   const su = skyMat.uniforms;
@@ -2225,7 +2723,7 @@ function updateDayNight(dt) {
   for (const p of (W.puddles || [])) p.material.color.setHex(day > .35 ? 0xb9e2f6 : 0x6776b4);
   if (vignetteEl) { const v = Math.round((.55 + .4 * nf) * 20) / 20; if (v !== vignetteLast) { vignetteLast = v; vignetteEl.style.opacity = v; } }
 
-  const wantNight = P.night && G.dayT >= NIGHT_FALL_HOUR;
+  const wantNight = P.night && G.dayT >= NIGHT_FALL_HOUR && !freeOn() && !G.endingActive;
   if (wantNight !== nightLightsOn) {
     nightLightsOn = wantNight;
     if (audio.ctx) audio.setRain(G.weather === 'rain' && !wantNight);
@@ -2253,6 +2751,7 @@ function setDayTarget(h) {
 // 22:00 sends the hamster to bed (next game day at 07:00).
 function updateGameClock(dt) {
   const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  if (freeOn() || G.endingActive) return; // free sandbox uses the chosen time of day (clock paused)
   if (anyOverlayOpen()) return;
   const clk = s.clock, prev = clk.mins, prevDay = clk.day;
   advanceClock(clk, dt);
@@ -2277,7 +2776,7 @@ const WAYPOINTS = WANDER_SPOTS.map(p => new THREE.Vector3(p.x, groundHeightAt(p.
 let wpIdx = -1, wanderPause = 5;
 function updateWander(dt) {
   if (G.phase !== 'free' || G.night || G.busy || G.vnOpen || G.storyBusy || hammy.action !== 'idle') return;
-  if (anyOverlayOpen()) return;
+  if (anyOverlayOpen() || isBuildMode() || G.endingActive || freeOn()) return; // free mode: hamster stays put while decorating
   wanderPause -= dt;
   if (wanderPause > 0) return;
   let i; do { i = Math.floor(Math.random() * WAYPOINTS.length); } while (i === wpIdx && WAYPOINTS.length > 1);
@@ -2404,7 +2903,15 @@ async function blowCandles() {
   showFinale();
 }
 function showFinale() {
-  const name = G.state.name;
+  const s = G.state;
+  // the day-10 finale party leads into the full ending cutscene + free mode unlock
+  if (s.flags.finalParty && !s.flags.endingSeen) {
+    document.querySelector('[data-action="gift"]')?.classList.remove('pulse');
+    G.blowing = false;
+    runEndingCutscene();
+    return;
+  }
+  const name = s.name;
   finaleTxt.textContent = G.isBirthday
     ? `С днём рождения, ${name}!\nПусть твой мир всегда будет наполнен маленькими чудесами ♡`
     : (G.state.flags.finalParty
@@ -2428,6 +2935,98 @@ function onFinaleClose() {
   enterFree();
   // if a real-birthday or story scene is still pending today, run it now
   runPendingSlotsOnStart();
+}
+
+// =================== ENDING CUTSCENE ===================
+// All six friends gather in front of the camera, wave, say goodbye in a VN scene and the
+// farewell card leads straight into free mode (time/weather/season + island builder).
+function setupEndingFormation() {
+  const F = endingFormation();
+  for (const fr of F.friends) {
+    const f = W.friends?.[fr.who]; if (!f) continue;
+    const u = f.userData, ai = u.ai; if (!ai) continue;
+    ai.x = fr.x; ai.z = fr.z; ai.tx = fr.x; ai.tz = fr.z;
+    ai.heading = fr.rot; ai.targetHeading = fr.rot;
+    ai.mode = 'wave'; ai.actionT = ai.actionDur = 1.8; ai.timer = 99;
+    ai.nightMode = false; ai.travelKind = null; u.endingHeading = fr.rot;
+    f.visible = true;
+    f.position.set(fr.x, groundHeightAt(fr.x, fr.z), fr.z);
+    f.rotation.y = fr.rot; f.rotation.z = 0; f.scale.set(1, 1, 1);
+  }
+  return F;
+}
+async function runEndingCutscene() {
+  const s = G.state;
+  if (!s || G.endingActive || G.vnOpen) return;
+  if (!(s.flags.finalParty && !s.flags.endingSeen)) return;
+  closeAllModals(); hideBubble(); hideForageTip();
+  G.phase = 'free';
+  G.endingActive = true; G.endingCardOpen = false; G.endingStartT = performance.now();
+  G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 9e6;
+  G.partyManual = false; G.showAllFriends = true;
+  for (const id of FRIEND_IDS) s.story.met[id] = true;
+  $('#ending')?.classList.add('hidden');
+  W.balloonCluster.visible = false;
+  for (const b of W.balloons) b.scale.setScalar(.0001);
+  W._party = false; W._ending = true;
+  const F = setupEndingFormation();
+  // hammy hops onto the little stage in front of the friends
+  hammy.root.visible = true; hammyBlob.visible = true; hammyInside = false;
+  hammy.root.position.set(F.hammy.x, groundHeightAt(F.hammy.x, F.hammy.z), F.hammy.z);
+  hammy.root.rotation.y = F.hammy.rot;
+  hammy.setSad(false); hammy.setAction('wave', 0);
+  syncWorld(); syncHUD();
+  audio.sparkle();
+  await wait(900);
+  if (!G.endingActive) return;
+  // friends wave behind the visual-novel farewell lines (no blur, dialogue at the bottom
+  // so the whole gathered company stays visible during the goodbye)
+  const vnEl = document.querySelector('#vn');
+  vnEl?.classList.add('ending-vn');
+  try { await openVNScene(endingScene(s.name)); } catch (e) {} finally { vnEl?.classList.remove('ending-vn'); }
+  if (!G.endingActive) return;
+  hammy.setAction('wave', 0);
+  // remember the ending + unlock free mode right away (so a reload can't trigger it twice)
+  s.flags.endingSeen = true; s.flags.freeModeUnlocked = true;
+  if (!s.free.seeded) { s.free.hour = 19 * 60 + 30; seedFreeObjects(s.free); }
+  syncFreeProps();
+  journalAdd(s, { ico: '🌅', text: 'Наша история подошла к концу — друзья собрались, помахали и открыли свободный режим!', day: G.todayKey });
+  checkAch(); saveNow();
+  G.storyBusy = false; G.endingCardOpen = true;
+  const titleEl = $('#ending-title'), textEl = $('#ending-text'), btnEl = $('#ending-btn');
+  if (titleEl) titleEl.textContent = ENDING_CARD_TITLE;
+  if (textEl) textEl.textContent = ENDING_CARD_TEXT.replace('{name}', s.name);
+  if (btnEl) btnEl.textContent = ENDING_BUTTON;
+  $('#ending')?.classList.remove('hidden');
+  audio.fanfare();
+  confetti.burst(new THREE.Vector3(F.hammy.x, 3.2, 1.4), { n: 170, up: 6, spread: 4 });
+  emojis.pop('heart', new THREE.Vector3(F.hammy.x, 2.8, 0.4), 10);
+  emojis.pop('star', new THREE.Vector3(F.hammy.x, 3.0, 0.2), 8);
+  syncHUD();
+}
+function finishEnding() {
+  const s = G.state; if (!s || !G.endingActive) return;
+  $('#ending')?.classList.add('hidden');
+  G.endingActive = false; G.endingCardOpen = false; G.endingStartT = 0;
+  G.storyBusy = false; G.busy = false; G.actionLock = 0;
+  W._ending = false; G.showAllFriends = false;
+  for (const f of Object.values(W.friends || {})) {
+    const u = f.userData; if (!u) continue;
+    u.endingHeading = null;
+    if (u.ai) {
+      u.ai.mode = 'idle'; u.ai.timer = .5 + Math.random() * 1.2;
+      u.ai.targetHeading = u.ai.homeHeading; u.ai.nightMode = false; u.ai.travelKind = null; u.ai._emoteT = null;
+    }
+  }
+  hammy.setAction('idle', 0);
+  document.querySelector('[data-action="gift"]')?.classList.remove('pulse');
+  s.free.enabled = true;
+  if (!s.free.seeded) { s.free.hour = 19 * 60 + 30; seedFreeObjects(s.free); }
+  resetView(false);
+  applyFreeModeChange({ panel: false });
+  syncWorld(); updateDayNight(0); syncHUD(); saveNow();
+  toast('✨ Свободный режим открыт! Меняй время суток, погоду и сезон, украшай остров 🛠️', 3600);
+  openFreePanel();
 }
 
 // =================== INTRO ===================
@@ -2520,9 +3119,10 @@ function handleNewDay() {
 let sleeping = false;
 async function doSleep(forced = false) {
   const s = G.state;
-  if (!s || sleeping) return;
+  if (!s || sleeping || G.endingActive) return;
   if (forced) { if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return; }
   else if (G.phase !== 'free' || G.vnOpen || G.storyBusy) return;
+  if (G.freeEdit?.active) exitBuildMode();
   sleeping = true;
   closeAllModals(); hideBubble();
   G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 6e5;
@@ -2542,7 +3142,7 @@ async function doSleep(forced = false) {
   G.storyBusy = false; G.busy = false; G.actionLock = 0;
   updateDayNight(0);
   audio.bell();
-  toast(`☀️ Доброе утро! День ${s.clock.day} · ${formatDateRu(G.date)}`, 2800);
+  toast(`☀️ Доброе утро! Хэмми снова рядом 🐹`, 2600);
   say(wakeLine(Math.random), 2400);
   await leaveHouse(false);
   if (G.visitInfo && G.visitInfo.rainWatered > 0) setTimeout(() => say(rainWaterLine(G.visitInfo.rainWatered), 3000), 2600);
@@ -2550,6 +3150,7 @@ async function doSleep(forced = false) {
   sleeping = false;
   if (realBdayPending()) { await realBdayFlow(); return; }
   if (G.isBirthday && s.celebratedOn !== G.todayKey) { await wait(300); celebrate(false); return; }
+  if (freeOn() && s.story.done) { runPendingSlotsOnStart(); return; }
   await runStorySlot('morning');
 }
 
@@ -2595,8 +3196,9 @@ function showCamHint() {
   camHintTimer = setTimeout(hideCamHint, 8500);
 }
 function handleCanvasTap(e) {
-  if (G.phase !== 'free' || anyOverlayOpen() || G.busy) return;
+  if (G.phase !== 'free' || anyOverlayOpen() || G.busy || G.endingActive) return;
   hideForageTip();
+  if (isBuildMode()) { handleBuildTap(e); return; }
   if (rayHits(hammy.root, e)) { reactClick(); return; }
   if (W.friends) for (const f of Object.values(W.friends)) if (f.visible && rayHits(f, e)) { openFriend(f.userData.name); return; }
   if (W.forageNodes) for (const n of W.forageNodes) if (n.visible && rayHits(n, e)) { collectForage(n.userData.forageId); return; }
@@ -2605,13 +3207,14 @@ function handleCanvasTap(e) {
 }
 canvas.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
-  if (G.phase !== 'free') return;
+  if (G.phase !== 'free' || G.endingActive) return;
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
   if (ptrs.size === 1) {
     dragState = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, tm: performance.now(), t: performance.now(), moved: false };
     pinchState = null;
     CAM.yawVel = 0; CAM.pitchVel = 0; CAM.resetting = false;
+    if (isBuildMode()) tryStartBuildDrag(e);
   } else if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
     pinchState = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), zoom: CAM.userZoom };
@@ -2626,6 +3229,11 @@ canvas.addEventListener('pointermove', e => {
     const [a, b] = [...ptrs.values()];
     CAM.userZoom = clampZoom(pinchState.zoom * Math.hypot(a.x - b.x, a.y - b.y) / pinchState.d);
     CAM.resetting = false;
+    return;
+  }
+  // island builder: dragging a prop moves it across the meadow instead of rotating the camera
+  if (dragState && dragState.buildDrag && e.pointerId === dragState.id) {
+    updateBuildDrag(e);
     return;
   }
   if (dragState && e.pointerId === dragState.id) {
@@ -2649,8 +3257,26 @@ canvas.addEventListener('pointermove', e => {
     }
   }
   if (e.pointerType === 'touch') return;
+  // build mode hover: placement ghost / highlight + cursor hints
+  if (isBuildMode() && !anyOverlayOpen() && !G.busy) {
+    const fe = G.freeEdit;
+    if (fe.tool === 'add') {
+      updateGhostAt(e);
+      if (canvas.style.cursor !== 'crosshair') canvas.style.cursor = 'crosshair';
+    } else {
+      const hit = pickFreePropAt(e);
+      const want = hit ? 'pointer' : 'grab';
+      if (canvas.style.cursor !== want) canvas.style.cursor = want;
+      if (fe.tool === 'move' && hit && !fe.drag) {
+        const prop = FREE_PROPS[hit.propType];
+        const hint = $('#build-hint');
+        if (hint && prop) hint.textContent = `${prop.ico} ${prop.name} — тяни, чтобы передвинуть`;
+      }
+    }
+    return;
+  }
   // hover: hamster follows the pointer + pointer cursor over clickable things
-  if (G.phase === 'free' && !anyOverlayOpen() && !G.busy) {
+  if (G.phase === 'free' && !anyOverlayOpen() && !G.busy && !G.endingActive) {
     if (!G.night && rayHits(hammy.root, e)) {
       const s = hamsterScreen(); hammy.lookAt((e.clientX - s.x) / 160, (s.y - e.clientY) / 160);
     }
@@ -2666,7 +3292,10 @@ canvas.addEventListener('pointermove', e => {
     if (canvas.style.cursor && canvas.style.cursor !== 'grabbing') canvas.style.cursor = '';
   }
 });
-canvas.addEventListener('pointerleave', hideForageTip);
+canvas.addEventListener('pointerleave', () => {
+  hideForageTip();
+  if (G.freeEdit?.active && freeGhost) { freeGhost.visible = false; G.freeEdit.ghostPos = null; updateFreeRing(); }
+});
 function endPointer(e, cancelled) {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
@@ -2674,7 +3303,8 @@ function endPointer(e, cancelled) {
   if (ptrs.size < 2) pinchState = null;
   if (dragState && e.pointerId === dragState.id) {
     const ds = dragState; dragState = null; CAM.dragging = false;
-    if (!cancelled && !ds.moved && performance.now() - ds.t < 650) handleCanvasTap(e);
+    if (ds.buildDrag) finishBuildDrag(cancelled);
+    else if (!cancelled && !ds.moved && performance.now() - ds.t < 650) handleCanvasTap(e);
     else if (performance.now() - ds.tm > 90) { CAM.yawVel = 0; CAM.pitchVel = 0; }
   }
   if (ptrs.size === 1) {
@@ -2689,10 +3319,11 @@ canvas.addEventListener('pointercancel', e => endPointer(e, true));
 // never leave a stale finger/pointer captured when the tab loses focus
 addEventListener('blur', () => {
   ptrs.clear(); pinchState = null; dragState = null; CAM.dragging = false;
+  if (G.freeEdit?.drag) finishBuildDrag(true);
   if (canvas.style.cursor === 'grabbing') canvas.style.cursor = '';
 });
 canvas.addEventListener('wheel', e => {
-  if (G.phase !== 'free' || anyOverlayOpen()) return;
+  if (G.phase !== 'free' || anyOverlayOpen() || G.endingActive) return;
   e.preventDefault();
   const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
   CAM.userZoom = zoomFromWheel(CAM.userZoom, dy);
@@ -2747,7 +3378,7 @@ function initEvents() {
   $('#menu-btn').addEventListener('click', openMenu);
   $('#ach-close').addEventListener('click', () => { closeModal('#achieve'); achPending = 0; $('#ach-badge').classList.add('hidden'); });
   $('#sleep-btn').addEventListener('click', () => {
-    if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy) return;
+    if (G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy || G.endingActive) return;
     doSleep(false);
   });
   const camResetBtn = $('#cam-reset');
@@ -2755,15 +3386,26 @@ function initEvents() {
     if (G.phase !== 'free' || anyOverlayOpen()) return;
     resetView(false); hideCamHint();
   });
-  // Escape closes the topmost panel (except the daily letter / star game / VN)
+  // Escape closes the topmost panel or leaves the island builder; R rotates the placement ghost
   addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || G.vnOpen) return;
-    const open = document.querySelector('.modal:not(.hidden), #photo-card:not(.hidden)');
-    if (!open) return;
-    if (open.id === 'letter-modal' || open.id === 'photo-card') return;
-    closeModal('#' + open.id);
-    if (open.id === 'achieve') { achPending = 0; $('#ach-badge').classList.add('hidden'); }
-    if (open.id === 'seed-picker') G.wizardPlot = -1;
+    if (e.key === 'Escape' && !G.vnOpen) {
+      if (G.endingActive) return;
+      const open = document.querySelector('.modal:not(.hidden), #photo-card:not(.hidden)');
+      if (open) {
+        if (open.id === 'letter-modal' || open.id === 'photo-card') return;
+        closeModal('#' + open.id);
+        if (open.id === 'achieve') { achPending = 0; $('#ach-badge').classList.add('hidden'); }
+        if (open.id === 'seed-picker') G.wizardPlot = -1;
+        return;
+      }
+      if (isBuildMode()) exitBuildMode();
+      return;
+    }
+    if ((e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') && !anyOverlayOpen() && isBuildMode() && G.freeEdit.tool === 'add') {
+      G.freeEdit.addRot = ((G.freeEdit.addRot || 0) + Math.PI / 8) % (Math.PI * 2);
+      if (freeGhost) freeGhost.rotation.y = G.freeEdit.addRot;
+      e.preventDefault();
+    }
   });
 
   // menu tiles
@@ -2784,8 +3426,60 @@ function initEvents() {
     else if (m === 'album') openAlbum();
     else if (m === 'collection') openCollection();
     else if (m === 'achieve') openAchieve();
+    else if (m === 'free') openFreePanel();
     else if (m === 'sleep') { closeModal('#menu'); doSleep(false); }
   }));
+
+  // ----- free mode panel: sandbox time / weather / season -----
+  const freeToggle = $('#free-sandbox-toggle');
+  if (freeToggle) freeToggle.addEventListener('click', () => {
+    const s = G.state; if (!s || !s.flags?.freeModeUnlocked) return;
+    setFreeEnabled(!s.free.enabled);
+    audio.pop();
+  });
+  const freeTimeBox = $('#free-time-presets');
+  if (freeTimeBox) freeTimeBox.addEventListener('click', e => {
+    const b = e.target.closest('[data-free-time]'); if (!b || b.disabled) return;
+    setFreeHour(Number(b.dataset.freeTime)); audio.pop();
+  });
+  const freeRange = $('#free-hour-range');
+  if (freeRange) freeRange.addEventListener('input', () => {
+    setFreeHour(Number(freeRange.value));
+  });
+  const freeWeatherBox = $('#free-weather-list');
+  if (freeWeatherBox) freeWeatherBox.addEventListener('click', e => {
+    const b = e.target.closest('[data-free-weather]'); if (!b || b.disabled) return;
+    setFreeWeather(b.dataset.freeWeather || null); audio.pop();
+  });
+  const freeSeasonBox = $('#free-season-list');
+  if (freeSeasonBox) freeSeasonBox.addEventListener('click', e => {
+    const b = e.target.closest('[data-free-season]'); if (!b || b.disabled) return;
+    setFreeSeason(b.dataset.freeSeason || null); audio.pop();
+  });
+  const freeEditBtn = $('#free-edit-btn');
+  if (freeEditBtn) freeEditBtn.addEventListener('click', () => { enterBuildMode('move'); });
+
+  // island builder bar
+  const buildBar = $('#build-bar');
+  if (buildBar) buildBar.addEventListener('click', e => {
+    const b = e.target.closest('[data-tool]'); if (!b) return;
+    if (b.dataset.tool === 'exit') exitBuildMode();
+    else setBuildTool(b.dataset.tool);
+    audio.pop();
+  });
+  const buildCatalog = $('#build-catalog');
+  if (buildCatalog) buildCatalog.addEventListener('click', e => {
+    const b = e.target.closest('[data-prop]'); if (!b) return;
+    const fe = G.freeEdit; if (!fe) return;
+    fe.addType = b.dataset.prop;
+    setFreeGhost(fe.addType);
+    if (freeGhost) { freeGhost.visible = false; freeGhost.rotation.y = fe.addRot || 0; }
+    $$('#build-catalog [data-prop]').forEach(x => x.classList.toggle('on', x.dataset.prop === fe.addType));
+    const hint = $('#build-hint'); if (hint) hint.textContent = buildHintFor();
+    audio.pop();
+  });
+  const buildUndo = $('#build-undo');
+  if (buildUndo) buildUndo.addEventListener('click', undoFreeEdit);
   // fishing mini-game
   const fishBtn = $('#fish-btn'); if (fishBtn) fishBtn.addEventListener('click', fishStrike);
 
@@ -2825,8 +3519,10 @@ function initEvents() {
   // photo
   $('#photo-close').addEventListener('click', () => { $('#photo-card').classList.add('hidden'); G.actionLock = 0; audio.pop(); });
 
-  // finale
+  // finale / ending cutscene
   $('#finale-btn').addEventListener('click', onFinaleClose);
+  const endingBtn = $('#ending-btn');
+  if (endingBtn) endingBtn.addEventListener('click', finishEnding);
 
   // settings
   $('#set-month').addEventListener('change', () => fillDaySelect($('#set-day'), $('#set-month').value, $('#set-day').value));
@@ -2902,6 +3598,7 @@ function tickBody(dt, time) {
   prof('camera', () => updateCamera(dt));
   syncCamResetVis();
   if (G.phase !== 'boot') {
+    if (G.endingActive && !hammyInside && hammy.action !== 'wave') hammy.setAction('wave', 0);
     updateDayNight(dt);
     updateGameClock(dt);
     updateWander(dt);
@@ -3032,6 +3729,10 @@ if (DEBUG) {
     setQuality(q) { if (!G.state) return null; G.state.settings.quality = q; G.setQ = q; G.qAutoLow = false; applyGraphics(); syncHUD(); saveNow(); return G.effectiveQuality; },
     buildExtras() { const r = buildWorldExtras(scene, W); if (W.seasonDressing) W.seasonDressing.setSeason(G.season); syncWeather(); return r; },
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,
+    runEndingCutscene, finishEnding, endingFormation, seedFreeObjects,
+    openFreePanel, renderFreePanel, setFreeEnabled, setFreeHour, setFreeWeather, setFreeSeason, applyFreeModeChange, freeOn, freeUnlocked,
+    enterBuildMode, exitBuildMode, setBuildTool, undoFreeEdit, syncFreeProps, pickFreePropAt, groundPointAt, commitFreePlace,
+    canPlaceFreeObject, FREE_PROPS,
     feedItem, doPet, doPlay, doGift, doBrush, doPhoto, doHarvest, doWater, doWaterAll,
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
     checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget, updateDayNight,
