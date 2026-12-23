@@ -3,7 +3,7 @@ import {
   FREE_SAVE_DEFAULT, FREE_TIME_PRESETS, FREE_WEATHERS, FREE_SEASONS, FREE_PROPS, FREE_PROP_LIST,
   FREE_MAX_OBJECTS, FREE_SEED, normalizeFreeState, timePresetFor, timePresetByMins, menuWhenLabel,
   hudVibe, canPlaceFreeObject, addFreeObject, moveFreeObject, removeFreeObject, seedFreeObjects,
-  freeBuildHint,
+  freeBuildHint, hudEnvChips,
 } from '../freeplay.js';
 import {
   endingFormation, endingScene, ENDING_FAREWELL, ENDING_FRIEND_ORDER, ENDING_CAMERA, ENDING_BUTTON,
@@ -11,7 +11,7 @@ import {
 } from '../ending.js';
 import { createState, loadState, saveState, SAVE_KEY } from '../save.js';
 import { SOLIDS, ISLAND_R, RUG, groundHeightAt } from '../layout.js';
-import { FRIENDS } from '../story.js';
+import { FRIENDS, storyOverview } from '../story.js';
 import { ACHIEVEMENTS } from '../data.js';
 
 function memStorage() {
@@ -269,5 +269,73 @@ describe('ending cutscene: formation, script & unlock rewards', () => {
     expect(endingAch.test(st)).toBe(true);
     st.counters.placements = 1;
     expect(designerAch.test(st)).toBe(true);
+  });
+});
+
+describe('HUD clarity: labelled weather/season chips & story progress overview', () => {
+  test('weather and season chips never look like two identical snowflakes', () => {
+    const w = hudEnvChips({ weather: 'snow', season: 'winter' });
+    expect(w.weather.ico).not.toBe(w.season.ico);
+    expect(w.weather.text).toBe('Снег');
+    expect(w.season.text).toBe('Зима');
+    expect(w.weather.label).toContain('Снег');
+    expect(w.season.label).toContain('Зима');
+    expect(w.weather.title).toBe('Погода: снег');
+    expect(w.season.title).toBe('Сезон: зима');
+    const all = ['sunny', 'cloudy', 'rain', 'snow'].map(x => hudEnvChips({ weather: x, season: 'spring' }).weather);
+    for (const it of all) expect(it.label.length).toBeGreaterThan(3);
+    expect(new Set(all.map(x => x.ico)).size).toBe(4);
+    for (const s of ['winter', 'spring', 'summer', 'autumn']) {
+      const c = hudEnvChips({ weather: 'sunny', season: s }).season;
+      expect(c.text.length).toBeGreaterThan(2);
+      expect(c.label).toContain(c.text);
+    }
+    const wy = hudEnvChips({ weather: 'rain', season: 'autumn', freeWeather: true, freeSeason: true });
+    expect(wy.weather.title).toContain('выбрано в свободном режиме');
+    expect(wy.season.title).toContain('выбрано в свободном режиме');
+  });
+
+  test('storyOverview tells the chapter, current goal and how to reach the ending/free mode', () => {
+    const st = fresh();
+    let ov = storyOverview(st);
+    expect(ov.stage).toBe('chapter');
+    expect(ov.total).toBe(10);
+    expect(ov.chapterNo).toBe(1);
+    expect(ov.short).toContain('Глава 1/10');
+    expect(ov.title.length).toBeGreaterThan(2);
+    expect(ov.goal.length).toBeGreaterThan(10);
+    expect(ov.hint).toContain('ложись спать');
+    // with an active story quest the goal names the exact task + progress
+    st.quest = { story: true, done: false, text: 'Собери клубнику', progress: 1, need: 3 };
+    ov = storyOverview(st);
+    expect(ov.goal).toContain('Задание главы');
+    expect(ov.goal).toContain('Собери клубнику');
+    expect(ov.goal).toContain('1/3');
+    // day 10 without the party yet: clear "finale pending" call to action
+    st.clock.day = 10;
+    st.quest = null;
+    ov = storyOverview(st);
+    expect(ov.stage).toBe('finale-pending');
+    expect(ov.chapterNo).toBe(10);
+    expect(ov.cta).toBe('finale');
+    expect(ov.label).toContain('10 из 10');
+    expect(ov.goal).toContain('Финальная глава');
+    expect(ov.hint).toContain('свободный режим');
+    // party happened but ending scene not watched yet
+    st.flags.finalParty = true;
+    ov = storyOverview(st);
+    expect(ov.stage).toBe('ending-ready');
+    expect(ov.cta).toBe('ending');
+    expect(ov.hint).toContain('свободный режим');
+    // ending watched: free mode unlocked and clearly announced
+    st.flags.endingSeen = true;
+    st.flags.freeModeUnlocked = true;
+    ov = storyOverview(st);
+    expect(ov.stage).toBe('free');
+    expect(ov.cta).toBe('free');
+    expect(ov.label).toBe('История пройдена');
+    expect(ov.short).toContain('История пройдена');
+    expect(ov.goal).toContain('свободный режим');
+    expect(ov.hint).toContain('остров');
   });
 });

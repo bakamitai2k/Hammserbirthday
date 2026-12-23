@@ -69,8 +69,10 @@
   <div class="hud-left pop-ui" aria-label="Состояние Хэмми">
     <div class="hud-when">
       <span class="hud-vibe"><span id="tb-vibe-ico" class="hud-vibe-ico">😊</span><span id="tb-vibe" class="hud-vibe-text">Хэмми счастлив!</span></span>
-      <span id="tb-weather" class="hud-mini-ico" title="Погода">☀️</span>
-      <span id="tb-season-ico" class="hud-mini-ico" title="Сезон">🌸</span>
+    </div>
+    <div class="hud-env" aria-label="Погода и сезон">
+      <span id="tb-weather" class="hud-env-chip" title="Погода">☀️ Ясно</span>
+      <span id="tb-season-ico" class="hud-env-chip" title="Сезон">🌸 Весна</span>
     </div>
     <div class="hud-stats">
       <div class="stat s-love" title="Любовь"><span class="stat-ico">💗</span><div class="bar"><div id="bar-love" style="width:62%"></div></div></div>
@@ -84,6 +86,11 @@
       <div class="bar bar-thin"><div id="bar-level" style="width:0%"></div></div>
     </div>
     <div id="moodlets" class="moodlets" aria-hidden="true"></div>
+    <button id="hud-story" class="hud-story" type="button" title="Открыть историю и меню">
+      <span class="hud-story-ico">📖</span>
+      <span id="hud-story-text" class="hud-story-text">Глава 1 из 10</span>
+      <span class="hud-story-arrow">›</span>
+    </button>
   </div>
 
   <div class="hud-actions pop-ui" role="toolbar" aria-label="Забота о Хэмми">
@@ -204,6 +211,7 @@
         <div id="menu-story-note" class="menu-story-note"></div>
       </div>
     </div>
+    <div id="story-banner" class="story-banner"></div>
     <div id="menu-quest" class="quest-banner"></div>
     <div class="menu-sections">
       <section class="menu-section farm" aria-label="Хозяйство">

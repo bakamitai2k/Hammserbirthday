@@ -126,6 +126,28 @@ export function menuWhenLabel(clock) {
   return `День ${day} · ${part}`;
 }
 
+// distinct HUD icons + labels so weather and season never look like "two snowflakes"
+export const SEASON_ICONS = { winter: '⛄', spring: '🌸', summer: '🌻', autumn: '🍂' };
+export const SEASON_NAMES = { winter: 'Зима', spring: 'Весна', summer: 'Лето', autumn: 'Осень' };
+export const WEATHER_ICONS = { sunny: '☀️', cloudy: '☁️', rain: '🌧️', snow: '❄️' };
+export const WEATHER_NAMES = { sunny: 'Ясно', cloudy: 'Облачно', rain: 'Дождь', snow: 'Снег' };
+export function hudEnvChips({ weather, season, freeWeather = false, freeSeason = false } = {}) {
+  const wIco = WEATHER_ICONS[weather] || '☀️';
+  const wName = WEATHER_NAMES[weather] || 'Ясно';
+  const sIco = SEASON_ICONS[season] || '🌿';
+  const sName = SEASON_NAMES[season] || 'Полянка';
+  return {
+    weather: {
+      ico: wIco, text: wName, label: `${wIco} ${wName}`,
+      title: `Погода: ${wName.toLowerCase()}${freeWeather ? ' · выбрано в свободном режиме' : ''}`,
+    },
+    season: {
+      ico: sIco, text: sName, label: `${sIco} ${sName}`,
+      title: `Сезон: ${sName.toLowerCase()}${freeSeason ? ' · выбрано в свободном режиме' : ''}`,
+    },
+  };
+}
+
 // main HUD replacement for the old clock/date: a caring, human status line (no numbers, no dates)
 export function hudVibe({ stats, night, freeActive } = {}) {
   const st = stats || {};

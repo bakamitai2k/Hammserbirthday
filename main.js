@@ -19,7 +19,7 @@ import {
 import {
   FREE_TIME_PRESETS, FREE_WEATHERS, FREE_SEASONS, FREE_PROP_LIST, FREE_PROPS, FREE_MAX_OBJECTS,
   normalizeFreeState, canPlaceFreeObject, addFreeObject, moveFreeObject, removeFreeObject,
-  seedFreeObjects, menuWhenLabel, timePresetByMins, hudVibe, freeBuildHint,
+  seedFreeObjects, menuWhenLabel, timePresetByMins, hudVibe, freeBuildHint, hudEnvChips,
 } from './freeplay.js';
 import {
   endingScene, endingFormation, ENDING_CARD_TITLE, ENDING_CARD_TEXT, ENDING_BUTTON, ENDING_CAMERA,
@@ -44,7 +44,7 @@ import {
   groundHeightAt, WANDER_SPOTS, FORAGE_SPOTS, GROUND_Y,
 } from './layout.js';
 import {
-  CHAPTERS, FRIENDS, chapterForDay, isStoryDay, sceneFor, sceneKey, chapterQuest,
+  CHAPTERS, FRIENDS, chapterForDay, isStoryDay, sceneFor, sceneKey, chapterQuest, storyOverview,
   realBirthdayScene, sandboxScene, applyEffect, STORY_DAYS,
 } from './story.js';
 import { createVN } from './vn.js';
@@ -691,6 +691,20 @@ let resettingNow = false; // blocks any save after "Сбросить прогр�
 function saveNow() { if (G.state && !resettingNow) saveState(G.state, STORAGE, Date.now()); }
 
 // =================== HUD ===================
+function storyBannerHTML(ov) {
+  if (!ov) return '';
+  if (ov.stage === 'free') {
+    return `<span class="sb-ico">✨</span><div class="sb-copy"><b>История пройдена — свободный режим открыт!</b><small>${esc(ov.goal)}</small><small class="sb-hint">${esc(ov.hint)}</small></div><button class="sb-btn" type="button" data-story-action="free">🕰️ Открыть</button>`;
+  }
+  if (ov.stage === 'ending-ready') {
+    return `<span class="sb-ico">🌅</span><div class="sb-copy"><b>Финал готов!</b><small>${esc(ov.goal)}</small><small class="sb-hint">${esc(ov.hint)}</small></div><button class="sb-btn" type="button" data-story-action="ending">▶ Смотреть финал</button>`;
+  }
+  if (ov.stage === 'finale-pending') {
+    return `<span class="sb-ico">🎉</span><div class="sb-copy"><b>${esc(ov.label)} — финальный праздник ещё впереди!</b><small>${esc(ov.goal)}</small><small class="sb-hint">${esc(ov.hint)}</small></div><button class="sb-btn" type="button" data-story-action="finale">🎉 Начать финал</button>`;
+  }
+  const pct = Math.round(ov.chapterNo / ov.total * 100);
+  return `<span class="sb-ico">📖</span><div class="sb-copy"><b>${esc(ov.label)}${ov.title ? ` · «${esc(ov.title)}»` : ''}</b><small>${esc(ov.goal)}</small><small class="sb-hint">${esc(ov.hint)}</small><div class="sb-progress"><div style="width:${pct}%"></div></div></div><span class="sb-step">${ov.chapterNo}/${ov.total}</span>`;
+}
 function syncHUD() {
   const s = G.state; if (!s) return;
   $('#bar-love').style.width = clamp(s.stats.love, 0, 100) + '%';
@@ -709,42 +723,54 @@ function syncHUD() {
     (m.tone === 'good' ? good : bad).push(`<span class="moodlet ${m.tone}">${m.ico} ${m.text}</span>`);
   }
   $('#moodlets').innerHTML = [...bad.slice(0, 3), ...good.slice(0, 2)].join('');
-  // top info: a caring vibe line instead of game clock/date, plus weather & season icons
-  const seasonIco = { winter: '❄️', spring: '🌸', summer: '☀️', autumn: '🍂' }[G.season] || '🌿';
-  $('#hud-season').textContent = `${seasonIco} ${capName(SEASON_RU[G.season] || '')}`;
-  $('#hud-coins b').textContent = s.coins;
+  // top info: a caring vibe line instead of game clock/date, plus labelled weather & season chips
   const sandbox = freeOn();
+  const env = hudEnvChips({ weather: G.weather, season: G.season, freeWeather: sandbox && !!s.free.weather, freeSeason: sandbox && !!s.free.season });
+  $('#hud-season').textContent = `${env.season.ico} ${env.season.text}`;
+  $('#hud-coins b').textContent = s.coins;
   const nightish = G.night || (sandbox && (s.free.hour >= 21 * 60 || s.free.hour < 5 * 60));
   const vibe = hudVibe({ stats: s.stats, night: nightish, freeActive: sandbox });
   const vIco = $('#tb-vibe-ico'), vTxt = $('#tb-vibe');
   if (vIco) vIco.textContent = vibe.ico;
   if (vTxt) { vTxt.textContent = vibe.text; vTxt.title = vibe.text; }
   const wEl = $('#tb-weather');
-  if (wEl) {
-    wEl.textContent = WEATHER_ICO[G.weather] || '☀️';
-    wEl.title = (WEATHER_RU[G.weather] || 'Погода') + (sandbox && s.free.weather ? ' · выбрано в свободном режиме' : '');
-  }
+  if (wEl) { wEl.textContent = env.weather.label; wEl.title = env.weather.title; }
   const sIcoEl = $('#tb-season-ico');
-  if (sIcoEl) {
-    sIcoEl.textContent = seasonIco;
-    sIcoEl.title = (SEASON_RU[G.season] || '') + (sandbox && s.free.season ? ' · выбрано в свободном режиме' : '');
-  }
+  if (sIcoEl) { sIcoEl.textContent = env.season.label; sIcoEl.title = env.season.title; }
   $('#tb-streak').textContent = '🔥 ' + (s.streak || 0);
+  // story progress: HUD chip + menu banner + story tile note
+  const ov = storyOverview(s);
+  const hudStory = $('#hud-story'), hudStoryTxt = $('#hud-story-text');
+  if (hudStoryTxt) hudStoryTxt.textContent = ov.short;
+  if (hudStory) {
+    hudStory.classList.toggle('final', ov.stage === 'finale-pending' || ov.stage === 'ending-ready');
+    hudStory.classList.toggle('free', ov.stage === 'free');
+    hudStory.title = `${ov.label}${ov.title ? ` · «${ov.title}»` : ''} — ${ov.goal} ${ov.hint}`;
+  }
+  const sb = $('#story-banner');
+  if (sb) {
+    const st = ov.stage;
+    sb.innerHTML = storyBannerHTML(ov);
+    sb.dataset.stage = st;
+    sb.classList.toggle('final', st === 'finale-pending' || st === 'ending-ready');
+    sb.classList.toggle('free', st === 'free');
+  }
   // menu tiles notes
   const ready = readyCount(s, G.date), planted = s.plots.filter(Boolean).length;
   $('#menu-garden-note').textContent = ready > 0 ? `созрело: ${ready} 🧺` : planted > 0 ? `растёт: ${planted} 🌿` : 'грядки и урожай';
   const bagN = Object.values(s.inv).reduce((a, b) => a + (b || 0), 0);
   $('#menu-bag-note').textContent = bagN > 0 ? `предметов: ${bagN}` : 'пока пусто';
-  const ch = chapterForDay(s.clock.day);
   const storyNote = $('#menu-story-note');
-  if (storyNote) storyNote.textContent = s.story.done ? 'история пройдена ✓' : (isStoryDay(s.clock.day) ? `день ${s.clock.day}: ${ch?.title || ''}` : `день ${s.clock.day} · песочница`);
+  if (storyNote) storyNote.textContent = ov.stage === 'free' ? 'история пройдена ✓' : (ov.stage === 'chapter' ? `глава ${ov.chapterNo}/${ov.total}` : 'финал ждёт');
   const menuClock = $('#menu-clock');
   if (menuClock) {
     const part = { morning: 'утро', day: 'день', evening: 'вечер', night: 'ночь' }[clockPart(freeEffClock())] || 'день';
     menuClock.textContent = sandbox ? `Свободный режим · ${part}` : menuWhenLabel(s.clock);
   }
   const freeNote = $('#menu-free-note');
-  if (freeNote) freeNote.textContent = s.flags?.freeModeUnlocked ? (sandbox ? 'время, погода и остров' : 'выбрать время и погоду') : 'откроется после финала';
+  if (freeNote) freeNote.textContent = s.flags?.freeModeUnlocked
+    ? (sandbox ? 'время, погода и остров' : 'выбрать время и погоду')
+    : ((ov.stage === 'finale-pending' || ov.stage === 'ending-ready') ? 'финал ждёт — нажми выше' : 'откроется после финала');
   const freeTile = $('#menu-free-tile');
   if (freeTile) freeTile.classList.toggle('locked', !s.flags?.freeModeUnlocked);
   const houseNote = $('#menu-house-note');
@@ -1229,7 +1255,14 @@ function renderFreePanel() {
 function openFreePanel() {
   const s = G.state; if (!s || G.phase !== 'free') return;
   if (!s.flags?.freeModeUnlocked) {
-    toast('🔒 Свободный режим откроется после финальной сцены истории ✨', 2800);
+    const ov = storyOverview(s);
+    if (ov.stage === 'ending-ready') { closeModal('#menu'); runEndingCutscene(); return; }
+    if (ov.stage === 'finale-pending') {
+      toast('🎉 Финал ждёт! Нажми «🎉 Начать финал» в меню или на плашку истории слева — и свободный режим откроется.', 3600);
+      audio.pop();
+      return;
+    }
+    toast('🔒 Свободный режим откроется после финальной сцены 10-й главы ✨', 2800);
     audio.pop();
     return;
   }
@@ -2654,6 +2687,8 @@ function runPendingSlotsOnStart() {
   const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy || G.endingActive) return;
   if (realBdayPending()) { realBdayFlow(); return; }
   if (s.flags.finalParty && !s.flags.endingSeen) { runEndingCutscene(); return; }
+  // catch-up for saves past chapter 10 whose day-10 evening celebration was missed
+  if (finaleMissed(s) && ((s.clock.day || 1) > 10 || s.story.played?.['10:evening'])) { startFinale(); return; }
   if (freeOn() && s.story.done) return;
   runStorySlot(slotForHour(G.dayT));
 }
@@ -2938,6 +2973,38 @@ function onFinaleClose() {
 }
 
 // =================== ENDING CUTSCENE ===================
+// A save that reached day 10+ but never got the meadow finale (e.g. slept through the
+// day-10 evening) still deserves the ending: the menu/HUD offer a one-click finale and
+// the catch-up below runs it automatically on the next morning / reload.
+function finaleMissed(s) {
+  return !!s && !s.flags.finalParty && !s.flags.endingSeen && (s.clock.day || 1) >= 10;
+}
+async function startFinale() {
+  const s = G.state;
+  if (!s || G.vnOpen || G.storyBusy || G.endingActive || G.phase === 'celebrate' || sleeping) return false;
+  if (s.flags.endingSeen) return false;
+  if (s.flags.finalParty) { runEndingCutscene(); return true; }
+  if (G.freeEdit?.active) exitBuildMode();
+  closeAllModals(); hideBubble(); hideForageTip();
+  G.phase = 'free'; G.busy = true; G.storyBusy = true; G.actionLock = performance.now() + 9e5;
+  // show the chapter-10 evening scene once if it was missed
+  const evScene = sceneFor(10, 'evening');
+  if (evScene && !s.story.played['10:evening']) {
+    s.story.played['10:evening'] = true;
+    s.counters.chapters = (s.counters.chapters || 0) + 1;
+    syncFriendDays(); syncWorld();
+    try { await openVNScene(evScene); } catch (e) {}
+    if (!G.state || G.state !== s) return false;
+  }
+  if (s.flags.endingSeen) return false;
+  G.phase = 'free'; G.storyBusy = false; G.busy = false; G.actionLock = 0;
+  s.flags.finalPartyShown = true; s.flags.finalParty = true;
+  syncHUD(); saveNow();
+  await wait(400);
+  if (!s.flags.finalParty) return true;
+  await celebrate(false);
+  return true;
+}
 // All six friends gather in front of the camera, wave, say goodbye in a VN scene and the
 // farewell card leads straight into free mode (time/weather/season + island builder).
 function setupEndingFormation() {
@@ -3150,6 +3217,7 @@ async function doSleep(forced = false) {
   sleeping = false;
   if (realBdayPending()) { await realBdayFlow(); return; }
   if (G.isBirthday && s.celebratedOn !== G.todayKey) { await wait(300); celebrate(false); return; }
+  if (finaleMissed(s) && s.clock.day > 10) { await wait(350); startFinale(); return; }
   if (freeOn() && s.story.done) { runPendingSlotsOnStart(); return; }
   await runStorySlot('morning');
 }
@@ -3524,6 +3592,31 @@ function initEvents() {
   const endingBtn = $('#ending-btn');
   if (endingBtn) endingBtn.addEventListener('click', finishEnding);
 
+  // story progress: menu banner action button + clickable HUD story chip
+  const storyBanner = $('#story-banner');
+  if (storyBanner) storyBanner.addEventListener('click', e => {
+    const b = e.target.closest('[data-story-action]'); if (!b) return;
+    const act = b.dataset.storyAction;
+    if (G.busy || G.vnOpen || G.storyBusy || G.endingActive) return;
+    audio.pop();
+    if (act === 'free') openFreePanel();
+    else if (act === 'ending') { closeModal('#menu'); runEndingCutscene(); }
+    else if (act === 'finale') { closeModal('#menu'); startFinale(); }
+  });
+  const hudStory = $('#hud-story');
+  if (hudStory) hudStory.addEventListener('click', () => {
+    const s = G.state; if (!s || G.phase !== 'free' || G.busy || G.vnOpen || G.storyBusy || G.endingActive) return;
+    const ov = storyOverview(s);
+    audio.pop();
+    if (ov.stage === 'ending-ready') { runEndingCutscene(); return; }
+    if (ov.stage === 'finale-pending') {
+      if ((s.clock.day || 1) > 10 || s.story.played?.['10:evening']) { startFinale(); return; }
+      openMenu(); return;
+    }
+    if (ov.stage === 'free') { openFreePanel(); return; }
+    openMenu();
+  });
+
   // settings
   $('#set-month').addEventListener('change', () => fillDaySelect($('#set-day'), $('#set-month').value, $('#set-day').value));
   $('#set-save').addEventListener('click', saveSettings);
@@ -3729,7 +3822,7 @@ if (DEBUG) {
     setQuality(q) { if (!G.state) return null; G.state.settings.quality = q; G.setQ = q; G.qAutoLow = false; applyGraphics(); syncHUD(); saveNow(); return G.effectiveQuality; },
     buildExtras() { const r = buildWorldExtras(scene, W); if (W.seasonDressing) W.seasonDressing.setSeason(G.season); syncWeather(); return r; },
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,
-    runEndingCutscene, finishEnding, endingFormation, seedFreeObjects,
+    runEndingCutscene, finishEnding, endingFormation, seedFreeObjects, startFinale, finaleMissed, storyOverview,
     openFreePanel, renderFreePanel, setFreeEnabled, setFreeHour, setFreeWeather, setFreeSeason, applyFreeModeChange, freeOn, freeUnlocked,
     enterBuildMode, exitBuildMode, setBuildTool, undoFreeEdit, syncFreeProps, pickFreePropAt, groundPointAt, commitFreePlace,
     canPlaceFreeObject, FREE_PROPS,

@@ -316,6 +316,63 @@ export function chapterQuest(chapter, dayKey) {
   };
 }
 
+// plain-language story progress for the HUD chip, menu banner and tests
+export function storyOverview(state) {
+  const total = CHAPTERS.length;
+  const day = Math.max(1, Math.floor(Number(state?.clock?.day) || 1));
+  const flags = state?.flags || {};
+  const ch = chapterForDay(Math.min(day, total));
+  const title = ch?.title || '';
+  const quest = state?.quest;
+  const taskText = quest && quest.story && !quest.done
+    ? `${quest.text} (${quest.progress || 0}/${quest.need})`
+    : '';
+  if (flags.endingSeen || flags.freeModeUnlocked) {
+    return {
+      stage: 'free', chapterNo: total, total, day, title,
+      label: 'История пройдена',
+      short: 'История пройдена · свобода',
+      cta: 'free',
+      goal: 'Все 10 глав и финальная сцена позади — свободный режим открыт!',
+      hint: 'Меняй время суток, погоду, сезон и украшай остров.',
+    };
+  }
+  if (flags.finalParty) {
+    return {
+      stage: 'ending-ready', chapterNo: total, total, day, title,
+      label: 'Финал ждёт',
+      short: 'Финал ждёт — нажми!',
+      cta: 'ending',
+      goal: 'Друзья собрались на полянке и ждут прощальной сцены.',
+      hint: 'После неё откроется свободный режим.',
+    };
+  }
+  if (day >= total) {
+    return {
+      stage: 'finale-pending', chapterNo: total, total, day, title,
+      label: `Глава ${total} из ${total} · финал`,
+      short: '🎉 Финал ждёт — нажми!',
+      cta: 'finale',
+      goal: taskText
+        ? `Задание главы: ${taskText}`
+        : (day > total
+          ? 'Ты уже в песочнице после 10-й главы, но финальный праздник ещё не случился.'
+          : 'Финальная глава! Доиграй день до вечера (20:00) — или начни финал прямо сейчас.'),
+      hint: 'Нажми «Начать финал»: праздник с тортом, прощальная сцена и свободный режим.',
+    };
+  }
+  return {
+    stage: 'chapter', chapterNo: day, total, day, title,
+    label: `Глава ${day} из ${total}`,
+    short: `Глава ${day}/${total}: «${title}»`,
+    cta: 'menu',
+    goal: taskText
+      ? `Задание главы: ${taskText}`
+      : 'Живи день на полянке: утром и вечером (20:00) идут сюжетные сцены.',
+    hint: 'Выполни задание дня и ложись спать — начнётся следующая глава.',
+  };
+}
+
 // real-life birthday greeting scene (the key gift moment for Veronika)
 export function realBirthdayScene(name) {
   const n = name || 'друг';
