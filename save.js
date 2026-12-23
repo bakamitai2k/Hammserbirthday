@@ -10,6 +10,9 @@ import { normalizeFreeState } from './freeplay.js';
 
 export const SAVE_KEY = 'hammy-birthday-world-v4';
 export const LEGACY_KEYS = ['hammy-birthday-world-v3'];
+// HUD density: compact is the light default, detailed shows labels and the friendship level text
+export const HUD_MODES = ['compact', 'detailed'];
+export function normalizeHudMode(v) { return v === 'detailed' ? 'detailed' : 'compact'; }
 
 // ---------- repeatable reward limits (daily soft caps against grinding) ----------
 export const STAR_DAILY_COIN_CAP = 30;
@@ -93,7 +96,7 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     quest: null,
     mailDay: null,
     flags: {},
-    settings: { muted: false, quality: 'auto' },
+    settings: { muted: false, quality: 'auto', hudMode: 'compact' },
     journal: [],
     story: { played: {}, met: {}, done: false, choices: {} },
     house: 'classic',
@@ -158,6 +161,7 @@ function mergeDefaults(state) {
       }))
     : [];
   if (!out.settings.quality) out.settings.quality = 'auto';
+  out.settings.hudMode = normalizeHudMode(out.settings.hudMode);
   out.v = SAVE_VERSION;
   return out;
 }

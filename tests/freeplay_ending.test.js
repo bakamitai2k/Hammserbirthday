@@ -10,7 +10,8 @@ import {
   ENDING_CARD_TITLE, ENDING_CARD_TEXT, ENDING_STAGE, ENDING_ARC,
 } from '../ending.js';
 import { createState, loadState, saveState, SAVE_KEY, normalizeDaily, giftReward, partyReward, starCoinReward,
-  STAR_DAILY_COIN_CAP, GIFT_REWARD_FULL, GIFT_REWARD_AGAIN, PARTY_REWARD, PARTY_BIRTHDAY_COINS } from '../save.js';
+  STAR_DAILY_COIN_CAP, GIFT_REWARD_FULL, GIFT_REWARD_AGAIN, PARTY_REWARD, PARTY_BIRTHDAY_COINS,
+  HUD_MODES, normalizeHudMode } from '../save.js';
 import { SOLIDS, ISLAND_R, RUG, groundHeightAt } from '../layout.js';
 import { FRIENDS, storyOverview } from '../story.js';
 import { ACHIEVEMENTS } from '../data.js';
@@ -385,6 +386,7 @@ describe('polish round: builder rotation & daily reward caps', () => {
     const st = fresh();
     delete st.daily;
     st.free.objects = [{ id: 1, type: 'lantern', x: 2, z: 2, rot: 'oops' }];
+    st.settings = { muted: true, quality: 'high' }; // pre-HUD-mode save
     const storage = memStorage();
     saveState(st, storage, Date.now());
     const loaded = loadState(storage, new Date(2026, 5, 2, 12));
@@ -392,5 +394,15 @@ describe('polish round: builder rotation & daily reward caps', () => {
     expect(normalizeDaily({ giftCount: -3, starCoins: '12.9' })).toMatchObject({ giftCount: 0, starCoins: 12 });
     expect(loaded.free.objects[0].rot).toBe(0);
     expect(rotateFreeObject(loaded.free, loaded.free.objects[0].id).ok).toBe(true);
+    expect(loaded.settings.hudMode).toBe('compact');
+  });
+
+  test('HUD density setting defaults to compact, supports detailed and normalizes bad values', () => {
+    expect(HUD_MODES).toEqual(['compact', 'detailed']);
+    expect(normalizeHudMode(undefined)).toBe('compact');
+    expect(normalizeHudMode('compact')).toBe('compact');
+    expect(normalizeHudMode('detailed')).toBe('detailed');
+    expect(normalizeHudMode('huge')).toBe('compact');
+    expect(fresh().settings.hudMode).toBe('compact');
   });
 });

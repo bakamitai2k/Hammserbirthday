@@ -56,7 +56,7 @@ import {
   createState, loadState, saveState, clearState, applyOffline, processVisit, questProgress,
   addItem, removeItem, itemCount, addCoins, journalAdd, readyCount,
   ensureForageDay, isForageTaken, takeForage, forageRemaining,
-  giftReward, partyReward, starCoinReward, STAR_DAILY_COIN_CAP,
+  giftReward, partyReward, starCoinReward, STAR_DAILY_COIN_CAP, normalizeHudMode,
 } from './save.js';
 import {
   makeCtx, greetingLines, idleLine, clickLine, petLine, brushLine, feedLine, feedBirthdayLine,
@@ -745,8 +745,34 @@ function storyBannerHTML(ov) {
   const pct = Math.round(ov.chapterNo / ov.total * 100);
   return `<span class="sb-ico">📖</span><div class="sb-copy"><b>${esc(ov.label)}${ov.title ? ` · «${esc(ov.title)}»` : ''}</b><small>${esc(ov.goal)}</small><small class="sb-hint">${esc(ov.hint)}</small><div class="sb-progress"><div style="width:${pct}%"></div></div></div><span class="sb-step">${ov.chapterNo}/${ov.total}</span>`;
 }
+function hudMode() { return normalizeHudMode(G.state?.settings?.hudMode); }
+function applyHudMode() {
+  const mode = hudMode(), compact = mode === 'compact';
+  if (hudEl) hudEl.classList.toggle('hud-compact', compact);
+  const btn = $('#hud-mode-btn');
+  if (btn) {
+    btn.textContent = compact ? '▾' : '▴';
+    const label = compact ? 'Показать подробный HUD' : 'Свернуть HUD до компактного';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-expanded', String(!compact));
+  }
+  $$('#set-hud [data-hud]').forEach(b => b.classList.toggle('on', b.dataset.hud === mode));
+}
+function setHudMode(mode, opts = {}) {
+  const next = normalizeHudMode(mode);
+  if (G.state) {
+    G.state.settings.hudMode = next;
+    if (opts.save !== false) saveNow();
+  }
+  G.setHud = next;
+  applyHudMode();
+  if (opts.sound !== false) audio.pop();
+  return next;
+}
 function syncHUD() {
   const s = G.state; if (!s) return;
+  applyHudMode();
   // the HUD belongs to free play only: keep it out of the ending cutscene / card and finale dialog
   if (hudEl) {
     const finaleOpen = !!finaleEl && !finaleEl.classList.contains('hidden');
@@ -759,6 +785,8 @@ function syncHUD() {
   const lv = levelFor(s.stats.love);
   $('#level-ico').textContent = lv.ico;
   $('#level-title').textContent = lv.title;
+  const lvlRow = document.querySelector('#hud .hud-level');
+  if (lvlRow) lvlRow.title = `Уровень дружбы: ${lv.title}`;
   const lvPct = lv.next ? clamp((s.stats.love - lv.min) / (lv.next.min - lv.min) * 100, 0, 100) : 100;
   $('#bar-level').style.width = lvPct + '%';
   // moodlets (bad first, then good)
@@ -2612,6 +2640,8 @@ function openSettings() {
   setBdaySelects($('#set-day'), $('#set-month'), s.birthday);
   G.setQ = s.settings.quality || 'auto';
   $$('#set-quality [data-q]').forEach(b => b.classList.toggle('on', b.dataset.q === G.setQ));
+  G.setHud = hudMode();
+  applyHudMode();
   updateSoundIcon();
   openModal('#settings-panel');
 }
@@ -2651,6 +2681,8 @@ function saveSettings() {
   const day = Number($('#set-day').value) || s.birthday.day;
   s.name = name; s.birthday = clampBirthday({ month, day });
   s.settings.quality = G.setQ || s.settings.quality || 'auto';
+  s.settings.hudMode = normalizeHudMode(G.setHud || s.settings.hudMode);
+  applyHudMode();
   G.qAutoLow = false;
   applyGraphics();
   refreshCalendar();
@@ -3819,6 +3851,14 @@ function initEvents() {
     $$('#set-quality [data-q]').forEach(x => x.classList.toggle('on', x.dataset.q === G.setQ));
     audio.pop();
   }));
+  $('#set-hud').addEventListener('click', e => {
+    const b = e.target.closest('[data-hud]'); if (!b) return;
+    setHudMode(b.dataset.hud);
+  });
+  const hudModeBtn = $('#hud-mode-btn');
+  if (hudModeBtn) hudModeBtn.addEventListener('click', () => {
+    setHudMode(hudMode() === 'compact' ? 'detailed' : 'compact');
+  });
   $('#set-reset').addEventListener('click', () => {
     if (!confirm('Точно сбросить весь прогресс? Хэмми немного расстроится…')) return;
     // stop every autosave path (tick, visibilitychange, pagehide, beforeunload) from writing the old state back
@@ -3999,7 +4039,7 @@ if (DEBUG) {
     get clock() { return G.state ? G.state.clock : null; },
     get phase() { return G.phase; },
     get storyState() { return G.state ? G.state.story : null; },
-    saveNow, syncHUD, syncWorld, syncWeather, refreshCalendar, buildCtx, handleNewDay, doSleep, requestSleep, sleepRisk,
+    saveNow, syncHUD, syncWorld, syncWeather, refreshCalendar, buildCtx, handleNewDay, doSleep, requestSleep, sleepRisk, hudMode, setHudMode, applyHudMode,
     advanceGameMinutes: debugAdvance, updateGameClock, processClockStep, applyClockOverrides,
     openVNScene, runStorySlot, runPendingSlotsOnStart, realBdayFlow,
     async showScene(scene) { G.storyBusy = true; try { return await openVNScene(scene); } finally { G.storyBusy = false; } },
