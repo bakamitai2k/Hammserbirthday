@@ -922,6 +922,7 @@ function initFriendAI(scene, f, spot, name, seat = null) {
   } : null;
   u.ai = {
     homeX: spot.x, homeZ: spot.z, x: spot.x, z: spot.z,
+    homeHeading: spot.rot,
     heading: spot.rot, targetHeading: spot.rot,
     mode: 'idle', timer: .6 + Math.random() * 2.2,
     tx: spot.x, tz: spot.z, walkPhase: Math.random() * 6.28,
@@ -1142,7 +1143,7 @@ function buildCampfire(){
   // warm contact glow on the ground (painted disc, not a shadow)
   const groundGlow=new THREE.Mesh(new THREE.CircleGeometry(1.35,24),new THREE.MeshBasicMaterial({color:0xff9d58,transparent:true,opacity:.14,depthWrite:false}));
   groundGlow.rotation.x=-Math.PI/2; groundGlow.position.y=.012; pit.add(groundGlow);
-  pit.scale.setScalar(1.4);
+  pit.scale.setScalar(1.55);
   // little log stools around the fire
   for(const seat of CAMPFIRE_SEATS){
     const sx=seat.x-CAMPFIRE.x, sz=seat.z-CAMPFIRE.z;
@@ -1685,7 +1686,7 @@ export class WeatherFX {
       const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; scene.add(pts);
       return { pts, pos, spd, count, target: 0, opacity };
     };
-    this.rain = mk(680, .075, 0xd6ebff, null, 0);
+    this.rain = mk(680, .105, 0xaed9f7, null, 0);
     this.snow = mk(420, .17, 0xffffff, (() => {
       const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
       const g = x.createRadialGradient(16, 16, 1, 16, 16, 15); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.6, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -1693,9 +1694,23 @@ export class WeatherFX {
     })(), 0);
     this.rain.pts.material.blending = THREE.NormalBlending;
   }
+  // deterministic re-seed for visual regression screenshots
+  reset() {
+    for (const sys of [this.rain, this.snow]) {
+      sys.target = 0; sys.pts.material.opacity = 0;
+      const p = sys.pos;
+      for (let i = 0; i < sys.count; i++) {
+        const k = i * 3;
+        p[k] = (Math.random() - .5) * 15; p[k + 1] = .4 + Math.random() * 10; p[k + 2] = (Math.random() - .5) * 15;
+        sys.spd[i] = .7 + Math.random() * .6;
+      }
+      sys.pts.geometry.attributes.position.needsUpdate = true;
+    }
+    this.type = 'sunny';
+  }
   setWeather(type) {
     this.type = type;
-    this.rain.target = type === 'rain' ? .68 : 0;
+    this.rain.target = type === 'rain' ? .86 : 0;
     this.snow.target = type === 'snow' ? 1 : 0;
   }
   update(dt, time) {
@@ -1915,6 +1930,17 @@ export class SeasonDrift {
   }
   setSeason(season) { if (this.cfg[season]) this.season = season; }
   setDay(d) { this.day = Math.max(.22, d); }
+  // deterministic layout/fade reseed (visual regression helpers)
+  reset(seed = 20260415) {
+    const rnd = seededRng(seed); this.k = 0;
+    for (let i = 0; i < this.items.length; i++) {
+      const s = this.items[i], u = s.userData;
+      u.x0 = (rnd() - .5) * 20; u.z0 = -9.5 + rnd() * 19.0;
+      u.y = .7 + rnd() * 6.2; u.vy = .7 + rnd() * .6; u.sw = .6 + rnd() * .9;
+      u.ph = rnd() * 6.28; u.size = .17 + rnd() * .12; u.k = rnd();
+      s.visible = false; s.scale.setScalar(.01);
+    }
+  }
   update(dt, time) {
     const cfg = this.cfg[this.season] || this.cfg.spring;
     this.k += (cfg.op - this.k) * Math.min(1, dt * 1.5);
@@ -1935,9 +1961,284 @@ export class SeasonDrift {
   }
 }
 
+// ============ Seasonal dressing & weather details (built progressively after boot) ============
+// Spring wildflowers, summer sunflowers, autumn leaf scatter + pumpkins, winter snow
+// patches, drifts and snowmen. All decorative (no collision solids, kept off zones
+// and paths) and toggled by setSeason() from main.js.
+
+function dressingFree(x, z, pad = .38) {
+  const rad = Math.hypot(x, z);
+  if (rad > ISLAND_R - .7 || rad < RUG.r + .55) return false;
+  if (Math.hypot(x - RUG.x, z - RUG.z) < RUG.r + .45) return false;
+  if (hitsSolid(x, z, pad)) return false;
+  for (const t of TREES) {
+    if (Math.hypot(x - t.x, z - t.z) < 1.05 * (t.scale || 1)) return false;
+  }
+  return true;
+}
+function pickDressingSpot(rnd, pad = .38, minR = RUG.r + .8, maxR = ISLAND_R - 1.0) {
+  for (let i = 0; i < 80; i++) {
+    const a = rnd() * Math.PI * 2, r = minR + rnd() * (maxR - minR);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (dressingFree(x, z, pad)) return { x, z };
+  }
+  return null;
+}
+function petalTex(petal, center, petals = 5) {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.translate(32, 32);
+  for (let i = 0; i < petals; i++) {
+    x.save(); x.rotate(i / petals * Math.PI * 2);
+    const g = x.createRadialGradient(0, -12, 2, 0, -12, 13);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(.35, petal); g.addColorStop(1, petal);
+    x.fillStyle = g; x.beginPath(); x.ellipse(0, -14, 10, 14, 0, 0, Math.PI * 2); x.fill();
+    x.restore();
+  }
+  x.fillStyle = center; x.beginPath(); x.arc(0, 0, 7.5, 0, Math.PI * 2); x.fill();
+  x.fillStyle = 'rgba(255,255,255,.55)'; x.beginPath(); x.arc(-2, -2, 2.6, 0, Math.PI * 2); x.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function leafTex(col, col2) {
+  const c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d');
+  x.translate(24, 24); x.rotate(.4);
+  x.fillStyle = col; x.beginPath(); x.ellipse(0, 0, 18, 9, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = col2; x.beginPath(); x.ellipse(-4, -2, 10, 4, 0, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = 'rgba(150,80,45,.5)'; x.lineWidth = 2; x.beginPath(); x.moveTo(-17, 0); x.lineTo(18, 0); x.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function buildPumpkin(scale = 1) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(.3, 14, 10), M(0xff9a4d, { rough: .75 }));
+  body.scale.set(1.15, .82, 1.1); body.position.y = .23; body.castShadow = true; g.add(body);
+  for (const rz of [-.55, .55]) {
+    const rib = new THREE.Mesh(new THREE.SphereGeometry(.29, 10, 8), M(0xffab5e, { rough: .8 }));
+    rib.scale.set(.55, .78, 1.08); rib.position.set(rz * .3, .23, 0); rib.rotation.z = rz; g.add(rib);
+  }
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(.035, .055, .12, 7), M(0x7d9a55, { rough: .9 }));
+  stem.position.y = .49; stem.rotation.z = .2; g.add(stem);
+  g.scale.setScalar(scale); return g;
+}
+function buildSnowman() {
+  const g = new THREE.Group();
+  const snow = makeSnowMaterial();
+  const ball = (r, y) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), snow); m.position.y = y; m.scale.y = .9; m.castShadow = true; g.add(m); return m; };
+  ball(.36, .32); ball(.25, .75); ball(.17, 1.04);
+  const coal = new THREE.MeshBasicMaterial({ color: 0x4a4655 });
+  for (const [x, y] of [[-.06, 1.07], [.06, 1.07]]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(.022, 8, 6), coal); e.position.set(x, y, .155); g.add(e);
+  }
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(.03, .16, 8), new THREE.MeshBasicMaterial({ color: 0xff9a4d }));
+  nose.rotation.x = Math.PI / 2; nose.position.set(0, 1.02, .23); g.add(nose);
+  for (const y of [.68, .78]) { const b = new THREE.Mesh(new THREE.SphereGeometry(.022, 8, 6), coal); b.position.set(0, y, .225); g.add(b); }
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(.135, .035, 8, 18), M(0xff9db8, { rough: .8 }));
+  scarf.rotation.x = Math.PI / 2; scarf.position.y = .9; g.add(scarf);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(.07, .2, .035), M(0xff9db8, { rough: .8 }));
+  tail.position.set(.13, .8, .1); tail.rotation.z = -.24; g.add(tail);
+  const armMat = M(0x9b7048, { rough: .95 });
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(.018, .014, .34, 6), armMat);
+    arm.position.set(s * .32, .8, 0); arm.rotation.z = s * 1.0; g.add(arm);
+  }
+  return g;
+}
+let _snowMat = null;
+function makeSnowMaterial() {
+  if (_snowMat) return _snowMat;
+  _snowMat = new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: .95, emissive: 0x303a52, emissiveIntensity: .12, envMapIntensity: .3 });
+  return _snowMat;
+}
+function buildSeasonDressing(scene) {
+  const rnd = seededRng(20260415);
+  const spring = new THREE.Group(), summer = new THREE.Group(), autumn = new THREE.Group(), winter = new THREE.Group();
+  const groups = { spring, summer, autumn, winter };
+  const swayers = [];
+
+  // spring: pastel wildflower clusters swaying in the breeze
+  const springTex = [
+    petalTex('#ff9dbb', '#ffe07a'), petalTex('#ffffff', '#ffd166'),
+    petalTex('#cdb4f6', '#fff0a8'), petalTex('#ffd0e0', '#ffb347'),
+  ];
+  const clusters = [];
+  for (let i = 0; i < 11; i++) {
+    const spot = pickDressingSpot(rnd, .5);
+    if (spot) clusters.push(spot);
+  }
+  if (clusters.length) {
+    for (let i = 0; i < 46; i++) {
+      const c = clusters[i % clusters.length];
+      const a = rnd() * Math.PI * 2, r = .12 + rnd() * .72;
+      const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+      if (!dressingFree(x, z, .16)) continue;
+      const mat = new THREE.SpriteMaterial({ map: springTex[i % springTex.length], transparent: true, depthWrite: false });
+      const s = new THREE.Sprite(mat);
+      const sc = .26 + rnd() * .16;
+      s.position.set(x, groundHeightAtSafe(x, z) + sc * .28 + rnd() * .05, z);
+      s.scale.setScalar(sc); s.renderOrder = 2;
+      s.userData = { baseY: s.position.y, ph: rnd() * 6.28, baseS: sc };
+      spring.add(s); swayers.push(s);
+    }
+  }
+
+  // summer: cheerful sunflowers around the garden and sunny glades
+  const sunTex = petalTex('#ffd24a', '#8a5a2b', 8);
+  const daisyTex = petalTex('#ffffff', '#ffcf5a');
+  for (let i = 0; i < 22; i++) {
+    const spot = pickDressingSpot(rnd, .42);
+    if (!spot) continue;
+    const sun = i % 3 !== 2;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: sun ? sunTex : daisyTex, transparent: true, depthWrite: false }));
+    const sc = sun ? .34 + rnd() * .12 : .24 + rnd() * .1;
+    s.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + sc * .5 + (sun ? .08 : 0), spot.z);
+    s.scale.setScalar(sc); s.renderOrder = 2;
+    s.userData = { baseY: s.position.y, ph: rnd() * 6.28, baseS: sc };
+    summer.add(s); swayers.push(s);
+  }
+
+  // autumn: fallen leaves scattered on the grass + a few pumpkins
+  const leafMaps = [leafTex('#ff9d4d', '#ffc56b'), leafTex('#ff7d66', '#ffb08a'), leafTex('#ffbf4d', '#ffe08a')];
+  for (let i = 0; i < 64; i++) {
+    const spot = pickDressingSpot(rnd, .14, RUG.r + .35, ISLAND_R - .55);
+    if (!spot) continue;
+    const mat = new THREE.MeshBasicMaterial({ map: leafMaps[i % leafMaps.length], transparent: true, alphaTest: .25, depthWrite: false });
+    const leaf = new THREE.Mesh(new THREE.PlaneGeometry(.28, .28), mat);
+    leaf.rotation.x = -Math.PI / 2; leaf.rotation.z = rnd() * 6.28;
+    const sc = .8 + rnd() * .7; leaf.scale.setScalar(sc);
+    leaf.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + .016 + (i % 4) * .002, spot.z);
+    leaf.userData = { ph: rnd() * 6.28, x: spot.x, z: spot.z };
+    autumn.add(leaf);
+  }
+  const pumpkinSpots = [];
+  for (let i = 0; i < 4; i++) { const p = pickDressingSpot(rnd, .55, RUG.r + .9, ISLAND_R - 2.2); if (p) pumpkinSpots.push(p); }
+  pumpkinSpots.forEach((p, i) => {
+    const pk = buildPumpkin(.75 + (i % 2) * .28);
+    pk.position.set(p.x, groundHeightAtSafe(p.x, p.z), p.z); pk.rotation.y = i * 1.7;
+    autumn.add(pk);
+  });
+
+  // winter: soft snow patches, low drifts and two jolly snowmen
+  const patchMat = new THREE.MeshBasicMaterial({ color: 0xf2f8ff, transparent: true, opacity: .74, depthWrite: false, fog: false });
+  for (let i = 0; i < 46; i++) {
+    const spot = pickDressingSpot(rnd, .16, RUG.r + .35, ISLAND_R - .6);
+    if (!spot) continue;
+    const patch = new THREE.Mesh(new THREE.CircleGeometry(.5, 14), patchMat);
+    patch.rotation.x = -Math.PI / 2; patch.rotation.z = rnd() * 6.28;
+    patch.scale.set(.8 + rnd() * 1.2, .55 + rnd() * .7, 1);
+    patch.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + .014, spot.z);
+    patch.renderOrder = .8; winter.add(patch);
+  }
+  const driftMat = makeSnowMaterial().clone(); driftMat.transparent = true; driftMat.opacity = .92;
+  for (let i = 0; i < 10; i++) {
+    const spot = pickDressingSpot(rnd, .6, RUG.r + .9, ISLAND_R - 1.6);
+    if (!spot) continue;
+    const drift = new THREE.Mesh(new THREE.SphereGeometry(.44, 12, 8), driftMat);
+    const sc = .7 + rnd() * .7;
+    drift.scale.set(sc * 1.3, .24 * sc, sc);
+    drift.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z) + .015, spot.z);
+    drift.rotation.y = rnd() * 3.14; winter.add(drift);
+  }
+  let snowmen = 0;
+  for (let i = 0; i < 24 && snowmen < 2; i++) {
+    const spot = pickDressingSpot(rnd, .72, RUG.r + 1.4, ISLAND_R - 2.0);
+    if (!spot) continue;
+    const sm = buildSnowman();
+    sm.position.set(spot.x, groundHeightAtSafe(spot.x, spot.z), spot.z);
+    sm.rotation.y = Math.atan2(13.4 - spot.x, 15.4 - spot.z);
+    winter.add(sm); snowmen++;
+  }
+
+  for (const g of [spring, summer, autumn, winter]) { g.visible = false; scene.add(g); }
+  let season = 'spring';
+  const api = {
+    groups, swayers,
+    setSeason(next) {
+      if (!groups[next]) next = 'spring';
+      season = next;
+      for (const k of Object.keys(groups)) groups[k].visible = k === season;
+      return season;
+    },
+    getSeason() { return season; },
+    counts() { return { spring: spring.children.length, summer: summer.children.length, autumn: autumn.children.length, winter: winter.children.length }; },
+    update(time, dt) {
+      if (season !== 'spring' && season !== 'summer') return;
+      const active = groups[season];
+      for (const s of active.children) {
+        if (!s.isSprite) continue;
+        const u = s.userData;
+        s.position.y = u.baseY + Math.sin(time * 1.8 + u.ph) * .022;
+        s.material.rotation = Math.sin(time * 1.25 + u.ph) * .1;
+        s.scale.setScalar(u.baseS * (1 + Math.sin(time * 2.1 + u.ph) * .035));
+      }
+    },
+  };
+  api.setSeason('spring');
+  return api;
+}
+
+function buildRainbow() {
+  const g = new THREE.Group();
+  const cols = [0xff8fab, 0xffb27c, 0xffe18a, 0x9fe3b2, 0x9bd5f6, 0xc4a9f6];
+  cols.forEach((c, i) => {
+    const geo = new THREE.TorusGeometry(5.9 - i * .3, .16, 8, 56, Math.PI);
+    const mat = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    const mesh = new THREE.Mesh(geo, mat); mesh.renderOrder = -1.2; g.add(mesh);
+  });
+  g.position.set(-10.5, -0.8, -13.5);
+  g.lookAt(13.9, 12.5, 16.0);
+  g.visible = false;
+  g.userData = { mats: g.children.map(m => m.material) };
+  return g;
+}
+
+function buildPuddleRipples(scene) {
+  const list = [];
+  const spots = [[2.25, 3.2, 1.45, .78], [-4.6, 3.7, 1.15, .65], [3.4, -2.25, 1.0, .58], [-1.75, -4.0, 1.05, .6]];
+  for (let i = 0; i < spots.length; i++) {
+    const [cx, cz, sx, sz] = spots[i];
+    for (let j = 0; j < 2; j++) {
+      const m = new THREE.Mesh(
+        new THREE.RingGeometry(.09, .125, 22),
+        new THREE.MeshBasicMaterial({ color: 0xf2fbff, transparent: true, opacity: 0, depthWrite: false, fog: false })
+      );
+      m.rotation.x = -Math.PI / 2; m.position.set(cx, .516, cz); m.renderOrder = 1.2;
+      m.userData = { cx, cz, sx, sz, ph: j / 2 + i * .23, sp: .48 + i * .06 };
+      scene.add(m); list.push(m);
+    }
+  }
+  return list;
+}
+
+function buildCampSteam(scene) {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  const gr = x.createRadialGradient(32, 32, 3, 32, 32, 30);
+  gr.addColorStop(0, 'rgba(255,255,255,.85)'); gr.addColorStop(.55, 'rgba(240,246,255,.42)'); gr.addColorStop(1, 'rgba(240,246,255,0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  const list = [];
+  for (let i = 0; i < 9; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 }));
+    s.visible = false; s.renderOrder = 2.4; scene.add(s);
+    s.userData = { ph: (i * .137) % 1, sp: .28 + (i % 3) * .05, ox: ((i % 3) - 1) * .14, oz: (((i + 1) % 3) - 1) * .12, wob: i * 1.3 };
+    list.push(s);
+  }
+  return list;
+}
+
+// Called from boot() after the first loader frames: keeps the initial paint light and
+// fills the remaining cozy details in stages (see boot() in main.js).
+export function buildWorldExtras(scene, W) {
+  if (!W || W._extrasBuilt) return W;
+  W._extrasBuilt = true;
+  W.seasonDressing = buildSeasonDressing(scene);
+  W.rainbow = buildRainbow(); scene.add(W.rainbow);
+  W.ripples = buildPuddleRipples(scene);
+  W.campSteam = buildCampSteam(scene);
+  return W;
+}
+
 // ---------- assemble world ----------
 export function buildWorld(scene){
-  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],forageNodes:[],winGlows:[],_party:false,_rainy:false,hammyPos:null};
+  const W={flowers:[],lanterns:[],balloons:[],lights:null,wheel:null,smoke:null,house:null,blobs:[],clouds:[],pond:null,puddles:[],drift:null,doors:{},friends:{},decorLanterns:[],decorFlowerbeds:[],forageNodes:[],winGlows:[],_party:false,_rainy:false,hammyPos:null,
+    seasonDressing:null,rainbow:null,ripples:[],campSteam:null,_rainbow:false,_rainbowK:0,_steamK:0,_rainK:0,_rippleK:0,_extrasBuilt:false};
   scene.add(buildGround());
 
   // ---- houses (classic + strawberry, switchable) ----
@@ -2175,8 +2476,43 @@ export function updateWorld(W,time,dt){
   if(W.clouds)for(const c of W.clouds){const u=c.userData;c.position.x=u.x0+Math.sin(time*u.sp+u.x0)*3.2;}
   // slowly falling seasonal petals / fluff / leaves
   if(W.drift)W.drift.update(dt,time);
-  // rain puddles fade in on wet days
+  // seasonal dressing (spring flowers, summer sunflowers, autumn leaves/pumpkins, winter snow/snowmen)
+  if(W.seasonDressing)W.seasonDressing.update(time,dt);
+  // pastel rainbow fades in on a clear day right after rain
+  if(W.rainbow){
+    const target=(W._rainbow&&nf<.35)?1:0;
+    W._rainbowK+=(target-W._rainbowK)*Math.min(1,dt*1.25);
+    W.rainbow.visible=W._rainbowK>.015;
+    if(W.rainbow.visible)for(let i=0;i<(W.rainbow.userData.mats||[]).length;i++){
+      const m=W.rainbow.userData.mats[i];
+      m.opacity=W._rainbowK*(.34+.06*Math.sin(time*1.4+i*.7));
+    }
+  }
+  // rain puddles + expanding ripple rings
   if(W.puddles)for(const p of W.puddles){const target=(W._rainy?1:0)*.42;p.material.opacity+=(target-p.material.opacity)*Math.min(1,dt*1.8);p.visible=p.material.opacity>.01;}
+  if(W.ripples&&W.ripples.length){
+    W._rippleK=(W._rippleK||0)+((W._rainy?1:0)-W._rippleK)*Math.min(1,dt*2);
+    for(const m of W.ripples){
+      if(W._rippleK<.02){m.visible=false;continue;}
+      const u=m.userData,k=(time*u.sp+u.ph)%1;m.visible=true;
+      m.position.set(u.cx+Math.sin(k*6.283+u.ph)*u.sx*.42,.518,u.cz+Math.cos(k*6.283+u.ph)*u.sz*.36);
+      const sc=.32+k*1.3;m.scale.set(sc*u.sx,sc*u.sz,1);
+      m.material.opacity=(1-k)*.72*W._rippleK;
+    }
+  }
+  // cosy campfire steam in the rain
+  if(W.campSteam&&W.campSteam.length){
+    W._steamK=(W._steamK||0)+((W._rainy?1:0)-W._steamK)*Math.min(1,dt*1.6);
+    const show=W._steamK>.02;
+    for(let i=0;i<W.campSteam.length;i++){
+      const s=W.campSteam[i],u=s.userData;
+      if(!show){s.visible=false;continue;}
+      const k=(time*u.sp+u.ph)%1;s.visible=true;
+      s.position.set(CAMPFIRE.x+u.ox*(1+k*.9)+Math.sin(time*1.3+u.wob)*.07*k,CAMPFIRE.y+.58+k*1.75,CAMPFIRE.z+u.oz*(1+k*.9)+Math.cos(time*1.1+u.wob)*.07*k);
+      const sc=.2+k*.86;s.scale.set(sc,sc*.92,1);
+      s.material.opacity=Math.min(1,k*3)*(1-k)*.55*W._steamK*(.72+.28*Math.sin(time*3+i*1.3));
+    }
+  }
   // chimney smoke loop (follows the chimney of the active house; strawberry house has none)
   {
     const key = W.house === W.houseStrawberry ? 'strawberry' : 'classic';

@@ -163,6 +163,10 @@ export const ACHIEVEMENTS = [
   { id: 'fish', ico: '🎣', t: 'Терпеливый рыбак', d: 'Поймать рыбку на пруду', test: s => (s.counters.fish || 0) >= 1 },
   { id: 'gather', ico: '🧺', t: 'Лесной собиратель', d: 'Собрать дары полянки на острове (ягодки, клевер, грибочки)', test: s => (s.counters.gather || 0) >= 1 },
   { id: 'decor', ico: '🏮', t: 'Уютный декоратор', d: 'Украсить полянку', test: s => (s.counters.decor || 0) >= 1 },
+  { id: 'hug1', ico: '🤗', t: 'Тёплые объятия', d: 'Обнять друга на полянке', test: s => (s.counters.friendHugs || 0) >= 1 },
+  { id: 'friendReq1', ico: '📝', t: 'Помощник друзей', d: 'Выполнить первую просьбу друга', test: s => (s.counters.friendReq || 0) >= 1 },
+  { id: 'postcard1', ico: '🖼️', t: 'Первая открытка', d: 'Получить открытку от друга', test: s => (s.postcards?.length || 0) >= 1 || (s.counters.postcards || 0) >= 1 },
+  { id: 'postcards12', ico: '📮', t: 'Полная коллекция', d: 'Собрать все 12 открыток от друзей', test: s => (s.postcards?.length || 0) >= 12 },
 ];
 
 // ---------- daily quest templates ----------

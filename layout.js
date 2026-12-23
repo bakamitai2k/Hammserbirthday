@@ -51,7 +51,8 @@ export const WHEEL = { x: 6.8, y: GROUND_Y, z: 2.2, rot: -0.55 };
 export const CAMPFIRE = { x: -8.2, y: GROUND_Y, z: 2.2 };
 // six little log stools around the campfire, where the meadow friends gather at night
 export const CAMPFIRE_SEATS = Array.from({ length: 6 }, (_, i) => {
-  const a = -Math.PI + (i + 0.5) * Math.PI / 3;
+  // offset by half a step so the default camera (≈30° from the fire) looks through a gap onto the flames
+  const a = -Math.PI + (i + 1) * Math.PI / 3;
   return { angle: a, x: CAMPFIRE.x + Math.cos(a) * 1.9, z: CAMPFIRE.z + Math.sin(a) * 1.9 };
 });
 export const MAILBOX = { x: -4.25, y: GROUND_Y, z: -2.1, rot: 0.72 };

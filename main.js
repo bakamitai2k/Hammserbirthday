@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { buildHamster } from './hamster.js';
 import { renderPortraits } from './portraits.js';
-import { buildWorld, updateWorld, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow } from './world.js';
+import { buildWorld, updateWorld, buildWorldExtras, buildParticles, Confetti, EmojiRain, WeatherFX, setPlotVisual, makeBlobShadow } from './world.js';
 import { sampleAtmosphere } from './atmosphere.js';
 import {
   VIEW_DEFAULT, defaultView, wrapYaw, clampPitch, clampZoom, orbitOffset,
@@ -14,8 +14,14 @@ import { clamp, lerp, ease, capName, rand01, dear } from './util.js';
 import {
   toDayKey, dayIndexOf, isBirthdayOn, daysUntilBirthday, weatherFor, seasonOf,
   formatDateRu, formatDateShortRu, formatBirthday, parseDateParam, parseHourParam, daysInMonth, clampBirthday,
-  MONTHS_NOM, MONTHS_GEN, SEASON_RU, WEATHER_ICO, WEATHER_RU,
+  MONTHS_NOM, MONTHS_GEN, SEASON_RU, WEATHER_ICO, WEATHER_RU, rainbowAfterRain,
 } from './dates.js';
+import {
+  FRIEND_IDS, POSTCARDS, FRIEND_PS, postcardById, postcardsByFriend, affinityLevel, friendStats,
+  ensureFriends, ensureFriendDay, friendReqProgress, hugFriend as hugFriendState,
+  claimFriendRequest, AFFINITY_HUG_GAIN,
+} from './friends.js';
+import { collectHints, resolveQuality, shouldDowngrade } from './quality.js';
 import {
   CROPS, ITEMS, ACHIEVEMENTS, PLOT_COUNT, MOODLETS, SHOP_SEEDS, SHOP_TREATS, FOOD_IDS,
   seedIdFor, levelFor, item, COOK_RECIPES, GATHER_SPOTS, DECOR_SHOP, HOUSE_SHOP,
@@ -47,6 +53,7 @@ import {
   hungryRefuseLine, playLine, giftLine, harvestLine, plantLine, waterLine, rainWaterLine,
   questIntroLine, questDoneLine, levelUpLine, mailLines, starGameLine, sleepLine, wakeLine,
   nightClickLine, lowStatLine, letterText, birthdayCountdownLine, resetDialogueMemory,
+  friendGreetingLine, friendTalkLine, friendHugLine, friendThanksLine,
 } from './dialogue.js';
 
 // ---------- tiny helpers ----------
@@ -82,7 +89,7 @@ const G = {
   state: null, clock: null,
   date: null, todayKey: '', todayIdx: 0, isBirthday: false, isRealBirthday: false,
   realKey: '', gameIsBirthday: false, daysTo: 0,
-  weather: 'sunny', season: 'winter', dayT: 8, night: false, dark: false,
+  weather: 'sunny', prevWeather: 'sunny', season: 'winter', dayT: 8, night: false, dark: false,
   asleep: false, autosave: 0, decayAccMin: 0, realWatch: 2,
   actionLock: 0, busy: false, modal: null, vnOpen: false, storyBusy: false,
   awayHours: 0, firstMeeting: false, visitInfo: null,
@@ -93,6 +100,9 @@ const G = {
   sg: { running: false, score: 0, coins: 0, caught: 0, timeLeft: 20, spawnT: 0, stars: [], combo: 0, startedAt: 0 },
   fish: { running: false, t: 0, dir: 1, zoneA: .38, zoneB: .62, tries: 0, timer: null },
   lastStepDay: 0, pendingRealBday: false, showAllFriends: false,
+  letterBody: '', letterPS: null, friendId: null, frozen: false,
+  qLow: false, qAutoLow: false, effectiveQuality: 'auto', qWin: { frames: 0, total: 0 },
+  loadStages: [],
 };
 const HOME = new THREE.Vector3(LAYOUT_HOME.x, LAYOUT_HOME.y, LAYOUT_HOME.z);
 // world-space spot just in front of the cottage door (house is scaled 1.12 and rotated LAYOUT_HOUSE.rot)
@@ -146,6 +156,23 @@ renderer.setPixelRatio(LITE ? 1 : Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = !LITE && !NO_RENDER; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.06;
+
+// adaptive graphics: device hints + renderer name feed the 'auto' preset
+function glRendererName() {
+  try {
+    const gl = renderer.getContext?.(); if (!gl) return '';
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+  } catch (e) { return ''; }
+}
+const QUALITY_HINTS = collectHints({
+  env: {
+    navigator: (typeof navigator !== 'undefined' ? navigator : {}),
+    devicePixelRatio: (typeof devicePixelRatio !== 'undefined' ? devicePixelRatio : 1),
+    mobile: isMobile(), lite: LITE || NO_RENDER,
+  },
+  webglRenderer: glRendererName(),
+});
 
 // ---------- soft pastel environment map (PMREM) for glossy highlights ----------
 // Built procedurally from a gradient dome + two soft "light cards" — no external assets.
@@ -575,8 +602,12 @@ function refreshCalendar() {
   G.gameIsBirthday = isBirthdayOn(gd, bday); // in-game calendar match (decorative)
   G.daysTo = daysUntilBirthday(rn, bday);
   G.weather = weatherFor(gd, G.isRealBirthday || G.gameIsBirthday);
+  const yday = new Date(gd.getFullYear(), gd.getMonth(), gd.getDate() - 1, 12);
+  G.prevWeather = weatherFor(yday, false);
   G.season = seasonOf(gd);
   W._rainy = G.weather === 'rain';
+  W._rainbow = rainbowAfterRain(G.weather, G.prevWeather);
+  if (W.seasonDressing) W.seasonDressing.setSeason(G.season);
 }
 // debug/test URL params that fast-forward the game clock
 function applyClockOverrides() {
@@ -653,6 +684,8 @@ function syncHUD() {
   if (decorNote) decorNote.textContent = `${s.decor?.lanterns || 0}/4 🏮 · ${s.decor?.flowerbeds || 0}/4 🌷`;
   const albumNote = $('#menu-album-note');
   if (albumNote) albumNote.textContent = (s.album?.length || 0) > 0 ? `снимков: ${s.album.length}` : 'пока нет фото';
+  const collNote = $('#menu-collection-note');
+  if (collNote) collNote.textContent = `открыток: ${(s.postcards?.length || 0)}/${POSTCARDS.length} · писем: ${(s.mailLog?.length || 0)}`;
   const kitchenNote = $('#menu-kitchen-note');
   if (kitchenNote) kitchenNote.textContent = `${s.counters.cook || 0} приготовлено`;
   const gatherNote = $('#menu-gather-note');
@@ -696,6 +729,7 @@ function syncWeather() {
   weatherFX.setWeather(G.weather);
   if (audio.ctx) audio.setRain(G.weather === 'rain' && !G.night);
   W._rainy = G.weather === 'rain';
+  W._rainbow = rainbowAfterRain(G.weather, G.prevWeather);
 }
 
 // =================== WORLD SYNC ===================
@@ -722,6 +756,7 @@ function syncWorld() {
   }
   W.mailbox.userData.hasLetter = !!G.hasLetter;
   if (W.drift) W.drift.setSeason(G.season);
+  if (W.seasonDressing) W.seasonDressing.setSeason(G.season);
   // active house (classic cottage or strawberry reward house)
   const hk = ACTIVE_HOUSE(s);
   if (W.houses) {
@@ -1090,30 +1125,217 @@ function openLetter() {
     toast('📮 Новое письмо появится завтра', 2000); return;
   }
   const s = G.state, reward = letterRewardForToday(), ctx = buildCtx();
+  ensureFriends(s);
   const seed = ITEMS[reward.seedId];
   const seedName = CROPS[seed.crop]?.name || '';
-  $('#letter-head').textContent = G.isBirthday ? '🎂 Поздравительное письмо от Хэмми' : '💌 Письмо от Хэмми';
-  $('#letter-text').textContent = G.isBirthday
+  const body = G.isBirthday
     ? letterText(ctx, Math.random, { birthday: true, seedName })
     : letterText(ctx, Math.random, { seedName });
+  // a friend who has already been met may tuck a little P.S. into the letter
+  const met = FRIEND_IDS.filter(id => s.story?.met?.[id] && FRIEND_PS[id]);
+  let ps = null;
+  if (met.length) {
+    const fid = met[Math.floor(rand01(G.todayKey + ':ps:' + (s.name || '')) * met.length) % met.length];
+    const def = FRIENDS[fid] || { name: fid, ico: '💌' };
+    ps = { id: fid, name: def.name, ico: def.ico, text: FRIEND_PS[fid] };
+  }
+  G.letterBody = body; G.letterPS = ps;
+  $('#letter-head').textContent = G.isBirthday ? '🎂 Поздравительное письмо от Хэмми' : '💌 Письмо от Хэмми';
+  $('#letter-text').textContent = body;
   $('#letter-reward').innerHTML = `<span>🪙 +${reward.coins} монеток</span><span>${CROPS[seed.crop]?.ico || '🌱'} Семена: ${esc(seedName)}</span>`;
+  const psEl = $('#letter-ps');
+  if (psEl) {
+    psEl.classList.toggle('hidden', !ps);
+    psEl.innerHTML = ps ? `<b>P.S. от ${ps.ico} ${esc(ps.name)}:</b> ${esc(ps.text)}` : '';
+  }
   G.letterReward = reward;
   openModal('#letter-modal'); audio.mail();
 }
 function claimLetter() {
   if (!G.hasLetter || !G.letterReward) { closeModal('#letter-modal'); return; }
   const s = G.state, r = G.letterReward;
+  ensureFriends(s);
   addCoins(s, r.coins); addItem(s, r.seedId, 1);
   s.counters.letters++;
   s.mailDay = G.todayKey;
-  G.hasLetter = false; G.letterReward = null;
-  journalAdd(s, { ico: G.isBirthday ? '🎂' : '💌', text: `Письмо из почтового ящика: +${r.coins} монеток и семечко (${ITEMS[r.seedId].short})`, day: G.todayKey });
+  // archive the letter so it can be re-read in the Collection panel
+  const ps = G.letterPS;
+  const entry = {
+    day: G.todayKey, from: 'hammy',
+    title: G.isBirthday ? 'Поздравительное письмо от Хэмми' : 'Письмо от Хэмми',
+    text: (G.letterBody || '') + (ps ? `\n\nP.S. от ${ps.name}: ${ps.text}` : ''),
+    coins: r.coins, seed: r.seedId, ico: G.isBirthday ? '🎂' : '💌',
+  };
+  s.mailLog = Array.isArray(s.mailLog) ? s.mailLog : [];
+  s.mailLog.push(entry);
+  while (s.mailLog.length > 12) s.mailLog.shift();
+  G.hasLetter = false; G.letterReward = null; G.letterBody = ''; G.letterPS = null;
+  journalAdd(s, { ico: G.isBirthday ? '🎂' : '💌', text: `Письмо из почтового ящика: +${r.coins} монеток и семечко (${ITEMS[r.seedId].short})${ps ? ` · P.S. от ${ps.name}` : ''}`, day: G.todayKey });
   audio.coin(); audio.sparkle();
+  if (ps) {
+    const f = W.friends?.[ps.id];
+    if (f && f.visible) { f.userData.react?.(); emojis.pop('heart', f.position.clone().add(new THREE.Vector3(0, 1.7, 0)), 4); }
+  }
   toast(`💌 +${r.coins} 🪙 и семечко в сумочке!`, 2800);
   emojis.pop('heart', new THREE.Vector3(0, 2, 0), 5);
   closeModal('#letter-modal');
   syncWorld(); syncHUD(); checkAch(); saveNow();
 }
+
+// =================== FRIENDS: click card, hugs, requests & postcards ===================
+function friendDef(id) { return FRIENDS[id] || { name: id, ico: '🐾', color: '#ffe2ec', sub: 'друг с полянки' }; }
+function syncFriendDays() {
+  const s = G.state; if (!s) return;
+  ensureFriends(s);
+  for (const id of FRIEND_IDS) {
+    const met = !!s.story?.met?.[id] || id === 'hryunik';
+    if (met) ensureFriendDay(s, id, G.todayKey);
+  }
+}
+function openFriend(id) {
+  const s = G.state; if (!s || G.phase !== 'free' || G.vnOpen || G.storyBusy || !FRIEND_IDS.includes(id)) return;
+  const f = W.friends?.[id];
+  if (f && f.visible) f.userData.react?.();
+  audio.pop();
+  G.friendId = id;
+  syncFriendDays();
+  const line = friendGreetingLine(id, buildCtx(), Math.random);
+  say(line, 2800);
+  renderFriend(line);
+  openModal('#friend-panel');
+}
+function renderFriendCards(id) {
+  const s = G.state; if (!s) return;
+  const wrap = $('#friend-cards'); if (!wrap) return;
+  const cards = postcardsByFriend(id), owned = new Set(s.postcards || []);
+  wrap.innerHTML = `<div class="friend-cards-title">🖼️ Открытки: ${cards.filter(c => owned.has(c.id)).length}/${cards.length}</div><div class="friend-cards-row">` +
+    cards.map(c => {
+      const has = owned.has(c.id);
+      return `<button class="postcard-mini${has ? ' on' : ' locked'}" data-fcard="${c.id}" ${has ? '' : 'disabled'} title="${has ? esc(c.title) : 'Выполни просьбу друга'}"><span>${has ? c.ico : '🔒'}</span><small>${has ? esc(c.title) : 'секрет'}</small></button>`;
+    }).join('') + `</div>`;
+  $$('#friend-cards [data-fcard]').forEach(b => b.addEventListener('click', () => {
+    const c = postcardById(b.dataset.fcard); if (!c) return;
+    const lineEl = $('#friend-line'); if (lineEl) lineEl.textContent = `${c.ico} «${c.title}»: ${c.text}`;
+    audio.pop();
+  }));
+}
+function renderFriend(line = null) {
+  const s = G.state, id = G.friendId; if (!s || !id) return;
+  const def = friendDef(id);
+  const st = friendStats(s, id);
+  const prog = friendReqProgress(s, id, G.todayKey);
+  const av = $('#friend-avatar'); if (av) { av.textContent = def.ico; av.style.background = def.color || '#ffe2ec'; }
+  const nameEl = $('#friend-name'); if (nameEl) nameEl.textContent = def.name;
+  const subEl = $('#friend-sub'); if (subEl) subEl.textContent = def.sub || 'друг с полянки';
+  const lv = st.level;
+  const lvEl = $('#friend-level'); if (lvEl) lvEl.textContent = `${lv.ico} ${lv.title}`;
+  const av2 = $('#friend-aff-val'); if (av2) av2.textContent = `${st.affinity} ❤`;
+  const bar = $('#friend-aff-bar'); if (bar) bar.style.width = Math.round(lv.pct) + '%';
+  if (line != null) { const le = $('#friend-line'); if (le) le.textContent = line; }
+  const req = $('#friend-req');
+  if (req) {
+    if (!prog) {
+      req.innerHTML = `<div class="friend-req-empty">Познакомься с ${esc(def.name)} в истории, и здесь появится ежедневная просьба ✨</div>`;
+    } else if (prog.claimed) {
+      req.innerHTML = `<div class="friend-req-done">✓ Сегодняшняя просьба выполнена! <b>+${prog.reward} 🪙</b> и открытка уже твои. Заглядывай завтра за новой!</div>`;
+    } else if (prog.done) {
+      req.innerHTML = `<div class="friend-req-row"><span class="fr-ico">${prog.ico}</span><div class="fr-body"><b>${esc(prog.req.text)}</b><small>Готово! ${prog.need}/${prog.need} — забери награду</small><div class="bar bar-thin"><div style="width:100%"></div></div></div><button id="friend-claim" class="btn-mini">🎁 Забрать +${prog.reward} 🪙</button></div>`;
+      const cb = $('#friend-claim'); if (cb) cb.addEventListener('click', claimFriendReward);
+    } else {
+      req.innerHTML = `<div class="friend-req-row"><span class="fr-ico">${prog.ico}</span><div class="fr-body"><b>${esc(prog.req.text)}</b><small>Прогресс: ${prog.progress}/${prog.need} · награда +${prog.reward} 🪙 и открытка</small><div class="bar bar-thin"><div style="width:${prog.pct}%"></div></div></div></div>`;
+    }
+  }
+  const note = $('#friend-note');
+  if (note) {
+    const hugged = s.friends?.[id]?.hugDay === G.todayKey;
+    note.textContent = hugged ? '🤗 Сегодня вы уже обнимались — завтра можно будет ещё раз!' : `💬 Нажми на друга на полянке, чтобы поболтать. Объятия раз в день: +${AFFINITY_HUG_GAIN} к дружбе.`;
+  }
+  renderFriendCards(id);
+}
+function talkToFriend() {
+  const s = G.state, id = G.friendId; if (!s || !id) return;
+  const line = friendTalkLine(id, buildCtx(), Math.random);
+  const el = $('#friend-line'); if (el) el.textContent = line;
+  say(line, 3000); audio.pop();
+  const f = W.friends?.[id]; if (f && f.visible) f.userData.react?.();
+}
+function doFriendHug() {
+  const s = G.state, id = G.friendId; if (!s || !id) return;
+  const def = friendDef(id);
+  const res = hugFriendState(s, id, G.todayKey);
+  if (!res) return;
+  const f = W.friends?.[id];
+  if (f && f.visible) {
+    f.userData.react?.();
+    emojis.pop('heart', f.position.clone().add(new THREE.Vector3(0, 1.65, 0)), res.already ? 2 : 5);
+  } else {
+    emojis.pop('heart', hammy.root.position.clone().add(new THREE.Vector3(0, 2, 0)), 3);
+  }
+  const line = friendHugLine(id, buildCtx(), Math.random, res.already);
+  const el = $('#friend-line'); if (el) el.textContent = line;
+  say(line, 2800);
+  if (!res.already) {
+    audio.giggle();
+    addStat('mood', 2);
+    toast(res.leveledUp ? `💖 Дружба с ${esc(def.name)} крепнет: ${res.level.ico} ${esc(res.level.title)}!` : `🤗 Обнимашки с ${esc(def.name)}! +${res.gained} к дружбе`, 2600);
+    journalAdd(s, { ico: '🤗', text: `Обнялись с ${def.name} — ${res.level.ico} ${res.level.title}`, day: G.todayKey });
+    checkAch(); syncHUD(); saveNow();
+  } else audio.pop();
+  renderFriend(line);
+}
+function claimFriendReward() {
+  const s = G.state, id = G.friendId; if (!s || !id) return;
+  const res = claimFriendRequest(s, id);
+  if (!res) { toast('Просьба ещё не выполнена', 1800); return; }
+  const def = friendDef(id);
+  audio.coin(); audio.sparkle();
+  emojis.pop('heart', hammy.root.position.clone().add(new THREE.Vector3(0, 2, 0)), 6);
+  const f = W.friends?.[id]; if (f && f.visible) f.userData.react?.();
+  const line = friendThanksLine(id, Math.random);
+  say(line, 3200);
+  const bits = [`+${res.reward} 🪙`, `+${res.affinity} к дружбе`];
+  if (res.postcard) bits.push(`открытка «${res.postcard.title}» 🖼️`);
+  if (res.leveledUp) bits.push(`новый уровень: ${res.level.ico} ${res.level.title}`);
+  toast(`📝 ${esc(def.name)} доволен: ${bits.join(' · ')}`, 3400);
+  journalAdd(s, { ico: '📝', text: `Просьба ${def.name} выполнена: +${res.reward} монеток${res.postcard ? `, открытка «${res.postcard.title}»` : ''}`, day: G.todayKey });
+  checkAch(); syncHUD(); syncWorld(); saveNow();
+  renderFriend(line);
+}
+
+// =================== COLLECTION (postcards + archived letters) ===================
+function renderCollection() {
+  const s = G.state; if (!s) return;
+  ensureFriends(s);
+  const note = $('#collection-note');
+  if (note) note.textContent = `Открыток: ${s.postcards.length}/${POSTCARDS.length} · писем в архиве: ${s.mailLog.length}`;
+  const reader = $('#postcard-reader'); if (reader) { reader.classList.add('hidden'); reader.innerHTML = ''; }
+  const grid = $('#postcard-grid');
+  if (grid) {
+    grid.innerHTML = POSTCARDS.map(c => {
+      const owned = s.postcards.includes(c.id), def = friendDef(c.from);
+      return owned
+        ? `<button class="postcard on" data-card="${c.id}" style="--pc:${c.color}"><span class="pc-ico">${c.ico}</span><b>${esc(c.title)}</b><small>от ${esc(def.name)}</small></button>`
+        : `<div class="postcard locked" style="--pc:#f3e6ee"><span class="pc-ico">🔒</span><b>Секретная открытка</b><small>от ${esc(def.name)} — выполни его просьбу</small></div>`;
+    }).join('');
+    $$('#postcard-grid [data-card]').forEach(b => b.addEventListener('click', () => {
+      const c = postcardById(b.dataset.card); if (!c || !reader) return;
+      const d = friendDef(c.from);
+      reader.innerHTML = `<div class="reader-head"><span>${c.ico}</span><b>${esc(c.title)}</b><small>от ${esc(d.name)}</small></div><p>${esc(c.text)}</p>`;
+      reader.classList.remove('hidden');
+      try { reader.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+      audio.pop();
+    }));
+  }
+  const logs = s.mailLog || [];
+  const ml = $('#maillog-list');
+  if (ml) {
+    ml.innerHTML = logs.length ? logs.slice().reverse().map(m => {
+      const seed = m.seed && ITEMS[m.seed];
+      return `<details class="mail-item"><summary><span class="mail-ico">${m.ico || '💌'}</span><b>${esc(m.title)}</b><small>${esc(m.day || '')}</small></summary><p>${esc(m.text)}</p><small class="mail-reward">🪙 +${m.coins}${seed ? ` · ${seed.ico} ${esc(seed.name)}` : ''}</small></details>`;
+    }).join('') : '<div class="empty-note">Писем пока нет… Загляни в почтовый ящик у домика!</div>';
+  }
+}
+function openCollection() { closeModal('#menu'); renderCollection(); openModal('#collection-panel'); }
 
 // =================== STAR MINI-GAME ===================
 const SG = G.sg;
@@ -1723,15 +1945,27 @@ function openSettings() {
   const s = G.state;
   $('#set-name').value = s.name || '';
   setBdaySelects($('#set-day'), $('#set-month'), s.birthday);
-  G.setQ = s.settings.quality || (LITE ? 'low' : 'high');
+  G.setQ = s.settings.quality || 'auto';
   $$('#set-quality [data-q]').forEach(b => b.classList.toggle('on', b.dataset.q === G.setQ));
   updateSoundIcon();
   openModal('#settings-panel');
 }
-// "Уютная" vs "Лёгкая" graphics: pixel ratio + dynamic shadows (applied when settings are saved)
+function effectiveQualityFor(s) {
+  if (!s) return 'high';
+  if (LITE || NO_RENDER) return 'low';
+  const pref = s.settings.quality || 'auto';
+  if (pref === 'auto' && G.qAutoLow) return 'low';
+  return resolveQuality(pref, QUALITY_HINTS);
+}
+// "Авто" picks by device hints + live FPS; "Уютная" / "Лёгкая" force pixel ratio + shadows
 function applyGraphics() {
-  if (NO_RENDER || LITE || !G.state) return;
-  const low = (G.state.settings.quality || 'high') === 'low';
+  if (!G.state) return;
+  const eff = effectiveQualityFor(G.state);
+  G.effectiveQuality = eff;
+  const low = eff === 'low';
+  G.qLow = low;
+  if (NO_RENDER) return;
+  if (LITE) { renderer.setPixelRatio(1); return; }
   renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio || 1, 2));
   renderer.setSize(innerWidth, innerHeight, false);
   const wantShadow = !low;
@@ -1744,7 +1978,6 @@ function applyGraphics() {
       for (const m of ms) if (m) m.needsUpdate = true;
     });
   }
-  G.qLow = low;
 }
 function saveSettings() {
   const s = G.state;
@@ -1752,7 +1985,8 @@ function saveSettings() {
   const month = Number($('#set-month').value) || s.birthday.month;
   const day = Number($('#set-day').value) || s.birthday.day;
   s.name = name; s.birthday = clampBirthday({ month, day });
-  s.settings.quality = G.setQ || s.settings.quality || 'high';
+  s.settings.quality = G.setQ || s.settings.quality || 'auto';
+  G.qAutoLow = false;
   applyGraphics();
   refreshCalendar();
   saveNow(); syncHUD();
@@ -1901,6 +2135,7 @@ async function runStorySlot(slot, opts = {}) {
     if (!scene) return null;
   }
   if (ch?.met) for (const n of ch.met) s.story.met[n] = true;
+  syncFriendDays();
   G.storyBusy = true; G.busy = true; G.actionLock = performance.now() + 6e5; hideBubble();
   syncWorld();
   if (ch) {
@@ -2276,6 +2511,7 @@ function handleNewDay() {
   if (info.rainWatered > 0) journalAdd(s, { ico: '🌧️', text: `Дождик полил ${info.rainWatered} ${plural(info.rainWatered, ['грядку', 'грядки', 'грядок'])} за нас!`, day: G.todayKey });
   // the story chapter task replaces the random daily quest on story days
   ensureStoryQuest();
+  syncFriendDays();
   syncWeather(); syncWorld();
   if (info.newDay && s.streak > 1) journalAdd(s, { ico: '🔥', text: `Новый день вместе! Серия: ${s.streak} ${plural(s.streak, ['день', 'дня', 'дней'])} подряд`, day: G.todayKey });
   checkAch(); syncHUD(); saveNow();
@@ -2362,7 +2598,7 @@ function handleCanvasTap(e) {
   if (G.phase !== 'free' || anyOverlayOpen() || G.busy) return;
   hideForageTip();
   if (rayHits(hammy.root, e)) { reactClick(); return; }
-  if (W.friends) for (const f of Object.values(W.friends)) if (f.visible && rayHits(f, e)) { f.userData.react?.(); audio.pop(); return; }
+  if (W.friends) for (const f of Object.values(W.friends)) if (f.visible && rayHits(f, e)) { openFriend(f.userData.name); return; }
   if (W.forageNodes) for (const n of W.forageNodes) if (n.visible && rayHits(n, e)) { collectForage(n.userData.forageId); return; }
   if (W.mailbox && rayHits(W.mailbox, e)) { openLetter(); return; }
   if (W.garden && rayHits(W.garden, e)) { openGarden(); return; }
@@ -2486,12 +2722,15 @@ function initEvents() {
       G.visitInfo = processVisit(G.state, G.date, G.weather);
       G.hasLetter = G.state.mailDay !== G.todayKey;
       ensureStoryQuest();
+      syncFriendDays();
     } else {
       G.state.name = name; G.state.birthday = bday;
       applyClockOverrides();
       refreshCalendar();
       ensureStoryQuest();
+      syncFriendDays();
     }
+    applyGraphics();
     syncWeather();
     startGame();
   });
@@ -2543,6 +2782,7 @@ function initEvents() {
     else if (m === 'house') openHouse();
     else if (m === 'decor') openDecor();
     else if (m === 'album') openAlbum();
+    else if (m === 'collection') openCollection();
     else if (m === 'achieve') openAchieve();
     else if (m === 'sleep') { closeModal('#menu'); doSleep(false); }
   }));
@@ -2573,6 +2813,10 @@ function initEvents() {
 
   // letter
   $('#letter-close').addEventListener('click', claimLetter);
+
+  // friend card
+  $('#friend-talk').addEventListener('click', talkToFriend);
+  $('#friend-hug').addEventListener('click', doFriendHug);
 
   // star mini-game
   $('#sg-start').addEventListener('click', startStarGame);
@@ -2635,6 +2879,11 @@ let tickN = 0;
 function tickBody(dt, time) {
   if (TRACE && (tickN < 6 || tickN % 5 === 0)) trace('tick', tickN, 'phase', G.phase, 't', Math.round(time * 10) / 10);
   tickN++;
+  // deterministic freeze for visual regression: stop all simulation, render only when manually stepped
+  if (G.frozen) {
+    if (G._renderDirty) { G._renderDirty = false; if (!NO_RENDER) renderer.render(scene, camera); }
+    return;
+  }
   prof('hammy', () => hammy.update(dt, time));
   W.hammyPos = hammy.root.position;
   prof('world', () => updateWorld(W, time, dt));
@@ -2661,6 +2910,20 @@ function tickBody(dt, time) {
   }
   updateStarGame(dt);
   updateFishGame(dt);
+  // adaptive quality: 'auto' steps down to the light preset if the frame rate stays low
+  if (running && G.state && !document.hidden) {
+    const qw = G.qWin; qw.frames++; qw.total += dt;
+    if (qw.total >= 2.5) {
+      if ((G.state.settings.quality || 'auto') === 'auto' && !G.qAutoLow && G.effectiveQuality === 'high') {
+        if (shouldDowngrade({ frames: qw.frames, totalDt: qw.total, minFps: 24, windowFrames: 40, windowSec: 2.5 })) {
+          G.qAutoLow = true;
+          applyGraphics();
+          if (G.phase === 'free') toast('🍃 Включили лёгкую графику для плавности', 2600);
+        }
+      }
+      G.qWin = { frames: 0, total: 0 };
+    }
+  }
   // one-time camera hint once the player can actually play freely
   if (G.phase === 'free' && !G.vnOpen && !G.storyBusy && !G.busy && G.state && !camHintShown) showCamHint();
   // periodic UI refresh
@@ -2680,6 +2943,9 @@ function tickBody(dt, time) {
 // =================== BOOT ===================
 async function boot() {
   trace('boot start');
+  G.loadStages = [];
+  const stage = (name) => { G.loadStages.push(name); trace('stage', name); };
+  stage('boot');
   resetDialogueMemory();
   const realNow = new Date();
   const loaded = loadState(STORAGE, realNow);
@@ -2696,18 +2962,32 @@ async function boot() {
       journalAdd(loaded, { ico: '🌧️', text: `Дождик полил ${G.visitInfo.rainWatered} ${plural(G.visitInfo.rainWatered, ['грядку', 'грядки', 'грядок'])} за нас!`, day: G.todayKey });
     }
     ensureStoryQuest();
+    syncFriendDays();
     G.lastLevelIdx = levelFor(loaded.stats.love).idx;
   } else {
     refreshCalendar();
   }
   G.autosave = CONFIG.autosaveMs / 1000;
-  syncWeather(); syncWorld();
+  syncWeather(); syncWorld(); stage('world');
   trace('pre-initStartScreen');
   initStartScreen();
-  trace('pre-initEvents'); initEvents(); trace('post-initEvents');
+  trace('pre-initEvents'); initEvents(); trace('post-initEvents'); stage('events');
   running = true; tick();
   trace('pre-loader-loop');
-  for (let i = 0; i <= 100; i += 5) { const f = $('.loader-fill'); if (f) f.style.width = i + '%'; await wait(14); trace('loader', i); }
+  for (let i = 0; i <= 100; i += 5) {
+    const f = $('.loader-fill'); if (f) f.style.width = i + '%';
+    const note = $('.loader-note');
+    if (i === 40 && note) note.textContent = 'Собираем цветы, листья и снежинки…';
+    // progressive loading: seasonal dressing, rainbow, ripples & camp steam are built mid-loader
+    if (i >= 40 && !W._extrasBuilt) {
+      buildWorldExtras(scene, W);
+      if (W.seasonDressing) W.seasonDressing.setSeason(G.season);
+      syncWeather(); stage('extras');
+      if (note) note.textContent = 'Зажигаем фонарики…';
+    }
+    if (i === 100) { if (note) note.textContent = 'Готово!'; stage('ready'); }
+    await wait(14); trace('loader', i);
+  }
   await wait(120);
   trace('loader done');
   loaderEl.classList.add('fade');
@@ -2746,13 +3026,19 @@ if (DEBUG) {
     openMenu, openAchieve, openGarden, openShop, openBag, openJournal, openSettings, saveSettings, setSoundMuted, syncCamResetVis,
     openKitchen, doCook, openGather, doGather, collectForage, openFish, startFishRound, fishStrike, stopFishing,
     openHouse, setHouse, buyHouse, openDecor, buyDecor, openAlbum, renderAlbum,
+    openFriend, renderFriend, renderFriendCards, talkToFriend, doFriendHug, claimFriendReward, syncFriendDays,
+    openCollection, renderCollection, hugFriendState, claimFriendRequest, friendReqProgress, ensureFriendDay,
+    applyGraphics, QUALITY_HINTS, effectiveQualityFor,
+    setQuality(q) { if (!G.state) return null; G.state.settings.quality = q; G.setQ = q; G.qAutoLow = false; applyGraphics(); syncHUD(); saveNow(); return G.effectiveQuality; },
+    buildExtras() { const r = buildWorldExtras(scene, W); if (W.seasonDressing) W.seasonDressing.setSeason(G.season); syncWeather(); return r; },
     celebrate, blowCandles, onFinaleClose, enterFree, openLetter, claimLetter,
     feedItem, doPet, doPlay, doGift, doBrush, doPhoto, doHarvest, doWater, doWaterAll,
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
     checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget, updateDayNight,
     pickHamsterAt(x, y) { return rayHits(hammy.root, { clientX: x, clientY: y }); },
     resetView, showCamHint, hideCamHint, setView, snapCamera,
-    stepWorld(dt = .05, time = 0) { W.hammyPos = hammy.root.position; updateWorld(W, time, dt); },
+    wx: weatherFX, freeze(v = true) { G.frozen = !!v; G._renderDirty = true; },
+    stepWorld(dt = .05, time = 0) { W.hammyPos = hammy.root.position; updateWorld(W, time, dt); G._renderDirty = true; },
     renderFrame() { const t = performance.now(); renderer.render(scene, camera); return performance.now() - t; },
   };
 }

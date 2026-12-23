@@ -162,6 +162,7 @@
           <button class="menu-tile" data-menu="house"><span class="mi">🏡</span><b>Домик</b><small id="menu-house-note">выбрать дом</small></button>
           <button class="menu-tile" data-menu="decor"><span class="mi">🎀</span><b>Украсить</b><small id="menu-decor-note">фонарики и клумбы</small></button>
           <button class="menu-tile" data-menu="album"><span class="mi">📷</span><b>Фотоальбом</b><small id="menu-album-note">наши снимки</small></button>
+          <button class="menu-tile" data-menu="collection"><span class="mi">📬</span><b>Коллекция</b><small id="menu-collection-note">открытки и письма</small></button>
           <button class="menu-tile" data-menu="achieve"><span class="mi">🏅</span><b>Достижения</b><small id="menu-ach-note">наши победы</small></button>
         </div>
       </section>
@@ -340,10 +341,11 @@
       <div class="settings-row">
         <label>✨ Графика</label>
         <div class="seg" id="set-quality">
+          <button type="button" class="seg-btn" data-q="auto">✨ Авто</button>
           <button type="button" class="seg-btn" data-q="high">🌷 Уютная</button>
           <button type="button" class="seg-btn" data-q="low">🍃 Лёгкая</button>
         </div>
-        <div class="bday-hint">Лёгкая — для слабых устройств: мягче картинка и без теней.</div>
+        <div class="bday-hint">Авто — подберёт графику по устройству и плавности. Лёгкая — для слабых устройств: мягче картинка и без теней.</div>
       </div>
       <div class="settings-row">
         <label>🔊 Звук</label>
@@ -362,6 +364,46 @@
   </div>
 </div>
 
+<!-- ===== Friend card: click dialogue, hugs, daily request & postcards ===== -->
+<div id="friend-panel" class="modal hidden">
+  <div class="modal-card friend-card pop-in">
+    <button class="modal-close" data-close="friend-panel" aria-label="Закрыть">✕</button>
+    <div class="friend-head">
+      <div id="friend-avatar" class="friend-avatar">🐷</div>
+      <div class="friend-head-info">
+        <div id="friend-name" class="modal-title">Хрюник</div>
+        <div id="friend-sub" class="modal-sub"></div>
+        <div class="friend-affinity">
+          <div class="friend-aff-row"><span id="friend-level">🌱 Знакомый</span><span id="friend-aff-val">0</span></div>
+          <div class="bar bar-thin"><div id="friend-aff-bar" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+    <div id="friend-line" class="friend-line" aria-live="polite"></div>
+    <div id="friend-req" class="friend-req"></div>
+    <div id="friend-cards" class="friend-cards"></div>
+    <div class="modal-actions friend-actions">
+      <button id="friend-talk" class="btn-mini ghost">💬 Поболтать</button>
+      <button id="friend-hug" class="btn-mini">🤗 Обняться</button>
+    </div>
+    <div class="modal-sub small-note" id="friend-note"></div>
+  </div>
+</div>
+
+<!-- ===== Collection: postcards from friends + mailbox letters archive ===== -->
+<div id="collection-panel" class="modal hidden">
+  <div class="modal-card pop-in">
+    <button class="modal-close" data-close="collection-panel" aria-label="Закрыть">✕</button>
+    <div class="modal-title">📬 Коллекция</div>
+    <div class="modal-sub" id="collection-note"></div>
+    <div id="postcard-reader" class="postcard-reader hidden"></div>
+    <div class="shop-section-title">🖼️ Открытки от друзей</div>
+    <div id="postcard-grid" class="postcard-grid"></div>
+    <div class="shop-section-title">💌 Письма из ящика</div>
+    <div id="maillog-list" class="maillog-list"></div>
+  </div>
+</div>
+
 <!-- ===== Daily letter ===== -->
 <div id="letter-modal" class="modal hidden">
   <div class="modal-card letter-card pop-in">
@@ -369,6 +411,7 @@
       <div class="letter-head" id="letter-head">💌 Письмо от Хэмми</div>
       <div class="letter-text" id="letter-text"></div>
       <div class="letter-reward" id="letter-reward"></div>
+      <div class="letter-ps hidden" id="letter-ps"></div>
     </div>
     <button id="letter-close" class="btn-primary">Спасибо, Хэмми! ♡</button>
   </div>

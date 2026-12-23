@@ -5,6 +5,7 @@ import { toDayKey, dayIndexOf, clampBirthday, daysUntilBirthday } from './dates.
 import { clamp, rand01 } from './util.js';
 import { emptyPlots, applyRain, growthInfo } from './farm.js';
 import { createClock, START_MIN } from './clock.js';
+import { normalizeFriendState, normalizePostcards } from './friends.js';
 
 export const SAVE_KEY = 'hammy-birthday-world-v4';
 export const LEGACY_KEYS = ['hammy-birthday-world-v3'];
@@ -31,6 +32,7 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
       pet: 0, feed: 0, play: 0, gift: 0, clicks: 0, brush: 0, harvest: 0, planted: 0,
       watered: 0, stars: 0, quests: 0, photo: 0, letters: 0, coinsEarned: 0, visits: 0,
       cook: 0, fish: 0, gather: 0, decor: 0, chapters: 0, sleeps: 0, storyDays: 0,
+      friendHugs: 0, friendReq: 0, postcards: 0,
     },
     streak: 0,
     bestStreak: 0,
@@ -38,7 +40,7 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     quest: null,
     mailDay: null,
     flags: {},
-    settings: { muted: false },
+    settings: { muted: false, quality: 'auto' },
     journal: [],
     story: { played: {}, met: {}, done: false, choices: {} },
     house: 'classic',
@@ -48,6 +50,9 @@ export function createState({ name = 'Друг', birthday = { month: 12, day: 16
     forageDay: null,
     forageTaken: [],
     album: [],
+    friends: normalizeFriendState(null),
+    postcards: [],
+    mailLog: [],
   };
 }
 
@@ -76,6 +81,21 @@ function mergeDefaults(state) {
   out.forageDay = typeof state.forageDay === 'string' ? state.forageDay : null;
   out.forageTaken = Array.isArray(state.forageTaken) ? state.forageTaken.filter(x => typeof x === 'string').slice(0, 64) : [];
   out.album = Array.isArray(state.album) ? state.album.slice(-6) : [];
+  out.friends = normalizeFriendState(state.friends);
+  out.postcards = normalizePostcards(state.postcards);
+  out.mailLog = Array.isArray(state.mailLog)
+    ? state.mailLog.filter(m => m && typeof m === 'object' && typeof m.text === 'string')
+      .slice(-12).map(m => ({
+        day: typeof m.day === 'string' ? m.day : '',
+        from: typeof m.from === 'string' ? m.from : 'hammy',
+        title: typeof m.title === 'string' ? m.title : 'Письмо от Хэмми',
+        text: m.text,
+        coins: Math.max(0, Number(m.coins) || 0),
+        seed: typeof m.seed === 'string' ? m.seed : '',
+        ico: typeof m.ico === 'string' ? m.ico : '💌',
+      }))
+    : [];
+  if (!out.settings.quality) out.settings.quality = 'auto';
   out.v = SAVE_VERSION;
   return out;
 }

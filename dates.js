@@ -124,6 +124,11 @@ export function weatherFor(date, isBirthday = false) {
   return 'rain';
 }
 
+// a pastel rainbow only appears on a clear day right after a rainy one
+export function rainbowAfterRain(weather, prevWeather) {
+  return weather === 'sunny' && prevWeather === 'rain';
+}
+
 export const WEATHER_RU = { sunny: 'солнечно', cloudy: 'облачно', rain: 'дождик', snow: 'снежок' };
 export const WEATHER_ICO = { sunny: '☀️', cloudy: '☁️', rain: '🌧️', snow: '❄️' };
 
