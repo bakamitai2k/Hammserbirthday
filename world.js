@@ -303,15 +303,16 @@ function buildPaths() {
 function buildGround(){
   const g=new THREE.Group();
   // ---- layered pastel diorama island: lush grass top + clay/earth strata ----
-  const grassTop = groundDisc(1.0, GROUND_Y + 0.004, new THREE.MeshStandardMaterial({ map: grassTexture(), color: 0xffffff, roughness: 1, envMapIntensity: .3 }));
+  // lids overlap the lip roots radially + vertically so no hairline gap can open at the island rim
+  const grassTop = groundDisc(1.004, GROUND_Y + 0.004, new THREE.MeshStandardMaterial({ map: grassTexture(), color: 0xffffff, roughness: 1, envMapIntensity: .3 }));
   g.add(grassTop);
   // rounded grass lip (hidden in winter)
-  const grassLip = blobBand(GROUND_Y + 0.004, GROUND_Y - 0.40, 1.0, M(0x5eb552, { rough: 1 }), { bulge: 1.012, rows: 4 });
+  const grassLip = blobBand(GROUND_Y + 0.002, GROUND_Y - 0.40, 1.0, M(0x5eb552, { rough: 1 }), { bulge: 1.012, rows: 4 });
   g.add(grassLip);
   // opaque winter snow blanket: covers the whole lawn, sits under paths, rug and props
-  const snowTop = groundDisc(1.002, GROUND_Y + 0.006, new THREE.MeshStandardMaterial({ map: snowTexture(), color: 0xffffff, roughness: .94, envMapIntensity: .28 }));
+  const snowTop = groundDisc(1.006, GROUND_Y + 0.006, new THREE.MeshStandardMaterial({ map: snowTexture(), color: 0xffffff, roughness: .94, envMapIntensity: .28 }));
   snowTop.receiveShadow = true; snowTop.visible = false; g.add(snowTop);
-  const snowLip = blobBand(GROUND_Y + 0.006, GROUND_Y - 0.40, 1.003, M(0xdce8f6, { rough: .95 }), { bulge: 1.012, rows: 4 });
+  const snowLip = blobBand(GROUND_Y + 0.004, GROUND_Y - 0.40, 1.003, M(0xdce8f6, { rough: .95 }), { bulge: 1.012, rows: 4 });
   snowLip.visible = false; g.add(snowLip);
   g.userData = { grassTop, grassLip, snowTop, snowLip };
   // earthy strata: warm terracotta, cream clay, deep umber base.
