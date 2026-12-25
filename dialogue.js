@@ -99,6 +99,29 @@ export function greetingLines(ctx, rnd) {
   return lines;
 }
 
+// Self-introduction lines shown in the opening close-up cutscene after the greeting.
+// First-timers hear what Hammy is like and where he lives; on birthdays he adds a cozy hello.
+export function introAboutLines(ctx) {
+  if (ctx.isBirthday) {
+    return [
+      `Кстати, я Хэмми — маленький хозяин этого уютного островка! Люблю семечки, тёплые встречи и большие праздники 🐹💗`,
+    ];
+  }
+  if (ctx.firstMeeting) {
+    return [
+      `Я живу на этом уютном островке: у меня есть домик, садик, пруд и даже звёздное небо над головой ✨`,
+      `Больше всего я люблю семечки, тёплые обнимашки и праздники 🎂 А ещё — гулять, рыбачить и собирать дары полянки!`,
+    ];
+  }
+  return [
+    `Я всё тот же Хэмми: люблю семечки, уют и наши прогулки по островку 🐹💗`,
+  ];
+}
+
+export function introCutsceneLines(ctx, rnd) {
+  return [...greetingLines(ctx, rnd), ...introAboutLines(ctx)];
+}
+
 // =================== IDLE CHATTER ===================
 export function idleLine(ctx, rnd) {
   if (ctx.isBirthday) {
@@ -610,4 +633,4 @@ export function birthdayCountdownLine(ctx, rnd) {
   ], rnd);
 }
 
-export default { makeCtx, greetingLines, idleLine, clickLine, petLine, brushLine, feedLine, playLine, giftLine, harvestLine, plantLine, waterLine, starGameLine };
+export default { makeCtx, greetingLines, introAboutLines, introCutsceneLines, idleLine, clickLine, petLine, brushLine, feedLine, playLine, giftLine, harvestLine, plantLine, waterLine, starGameLine };

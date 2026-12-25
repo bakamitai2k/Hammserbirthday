@@ -2,6 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   VIEW_DEFAULT, VIEW_LIMITS, defaultView, wrapYaw, clampPitch, clampZoom,
   orbitOffset, dragView, zoomFromWheel, blendToDefault, DRAG_YAW_PER_PX, DRAG_PITCH_PER_PX,
+  introCloseupPose, INTRO_SHOT,
 } from '../cameraRig.js';
 
 describe('cameraRig: orbit camera', () => {
@@ -74,6 +75,25 @@ describe('cameraRig: orbit camera', () => {
     expect(mid.dist).toBeCloseTo((v.dist + VIEW_DEFAULT.dist) / 2, 6);
     expect(blendToDefault(v, 1)).toEqual(defaultView());
     expect(blendToDefault(v, 9)).toEqual(defaultView());
+  });
+
+  test('intro close-up sits right in front of the hamster face at eye level', () => {
+    const head = { x: .55, y: 1.62, z: 1.35 };
+    const view = { yaw: VIEW_DEFAULT.yaw, pitch: 1.0, dist: 24 };
+    const p = introCloseupPose(head, view, INTRO_SHOT.dist);
+    expect(p.look).toEqual(head);
+    const dx = p.pos.x - head.x, dy = p.pos.y - head.y, dz = p.pos.z - head.z;
+    expect(Math.hypot(dx, dy, dz)).toBeCloseTo(INTRO_SHOT.dist, 5);
+    // camera sits along the hamster's facing yaw (the hamster turns to face the lens)
+    expect(dx).toBeCloseTo(Math.sin(view.yaw) * Math.cos(INTRO_SHOT.pitch) * INTRO_SHOT.dist, 5);
+    expect(dz).toBeCloseTo(Math.cos(view.yaw) * Math.cos(INTRO_SHOT.pitch) * INTRO_SHOT.dist, 5);
+    expect(dy).toBeCloseTo(Math.sin(INTRO_SHOT.pitch) * INTRO_SHOT.dist, 5);
+    // always eye-level and clamped, even with odd inputs or a portrait pull-back
+    const q = introCloseupPose(head, { yaw: view.yaw, pitch: .2 }, 3.2);
+    expect(Math.hypot(q.pos.x - head.x, q.pos.y - head.y, q.pos.z - head.z)).toBeCloseTo(3.2, 5);
+    expect(introCloseupPose(head, view, .1).dist).toBe(1.4);
+    expect(introCloseupPose(head, view, 99).dist).toBe(6);
+    expect(introCloseupPose(undefined, undefined).look).toEqual({ x: 0, y: 1.5, z: 0 });
   });
 
   test('orbitOffset tolerates missing fields', () => {

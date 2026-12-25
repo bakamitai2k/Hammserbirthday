@@ -260,6 +260,27 @@ describe('dialogue', () => {
     expect(g2.join(' ')).not.toContain('ДНЁМ РОЖДЕНИЯ');
     expect(g2.join(' ')).toContain('день рождения');
   });
+  test('opening cutscene introduces Hammy and tells about him', () => {
+    D.resetDialogueMemory();
+    const first = D.introCutsceneLines(baseCtx({ firstMeeting: true, date: new Date(2026, 11, 17, 12) }), () => .42);
+    expect(first.length).toBe(5);
+    const firstTxt = first.join(' ');
+    expect(firstTxt).toContain('Хэмми');
+    expect(firstTxt).toContain('хомячок');
+    expect(firstTxt).toContain('домик');
+    expect(firstTxt).toContain('семечки');
+    expect(firstTxt).toContain('день рождения');
+    const bday = D.introCutsceneLines(baseCtx({ date: new Date(2026, 11, 16, 12) }), () => .42);
+    expect(bday.length).toBe(4);
+    const bdayTxt = bday.join(' ');
+    expect(bdayTxt).toContain('ДЕНЬ РОЖДЕНИЯ');
+    expect(bdayTxt).toContain('торт');
+    expect(bdayTxt).toContain('семечки');
+    const back = D.introCutsceneLines(baseCtx({ date: new Date(2026, 11, 17, 12) }), () => .42);
+    expect(back.length).toBeGreaterThanOrEqual(3);
+    expect(back.join(' ')).toContain('Хэмми');
+    expect(back.join(' ')).toContain('семечки');
+  });
   test('idle lines follow context', () => {
     D.resetDialogueMemory();
     let sawHungry = false, sawBirthday = false;

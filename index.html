@@ -64,8 +64,15 @@
   </div>
 </div>
 
-<!-- ===== Speech bubble (anchored to hamster) ===== -->
+<!-- ===== Speech bubble (anchored to hamster; doubles as cutscene caption) ===== -->
 <div id="bubble" class="bubble hidden"><span id="bubble-text"></span></div>
+
+<!-- ===== Opening cinematic: letterbox + skip (camera close-up is rendered in 3D) ===== -->
+<div id="intro-cine" class="intro-cine hidden" role="region" aria-label="Начальная катсцена">
+  <div class="intro-bar top" aria-hidden="true"></div>
+  <div class="intro-bar bottom" aria-hidden="true"></div>
+  <button id="intro-skip" class="intro-skip" type="button" title="Пропустить сцену" aria-label="Пропустить начальную сцену">Пропустить ⏭</button>
+</div>
 
 <!-- ===== Toast line (center-top announcements) ===== -->
 <div id="toast" class="toast hidden"></div>

@@ -6,7 +6,7 @@ import { buildWorld, updateWorld, buildWorldExtras, buildParticles, Confetti, Em
 import { sampleAtmosphere } from './atmosphere.js';
 import {
   VIEW_DEFAULT, defaultView, wrapYaw, clampPitch, clampZoom, orbitOffset,
-  dragView, zoomFromWheel,
+  dragView, zoomFromWheel, introCloseupPose, INTRO_SHOT,
 } from './cameraRig.js';
 import { AudioKit } from './audio.js';
 import { CONFIG } from './config.js';
@@ -59,7 +59,7 @@ import {
   giftReward, partyReward, starCoinReward, STAR_DAILY_COIN_CAP, normalizeHudMode,
 } from './save.js';
 import {
-  makeCtx, greetingLines, idleLine, clickLine, petLine, brushLine, feedLine, feedBirthdayLine,
+  makeCtx, introCutsceneLines, idleLine, clickLine, petLine, brushLine, feedLine, feedBirthdayLine,
   hungryRefuseLine, playLine, giftLine, harvestLine, plantLine, waterLine, rainWaterLine,
   questIntroLine, questDoneLine, levelUpLine, mailLines, starGameLine, sleepLine, wakeLine,
   nightClickLine, lowStatLine, letterText, birthdayCountdownLine, resetDialogueMemory,
@@ -80,6 +80,7 @@ const STORAGE = (() => { try { const k = '__hammy_test__'; localStorage.setItem(
 // ---------- DOM refs ----------
 const canvas = $('#scene'), loaderEl = $('#loader'), startEl = $('#start'), hudEl = $('#hud');
 const bubbleEl = $('#bubble'), bubbleTxt = $('#bubble-text'), toastEl = $('#toast');
+const introCineEl = $('#intro-cine'), introSkipBtn = $('#intro-skip');
 const finaleEl = $('#finale'), finaleTxt = $('#finale-text');
 const vignetteEl = $('#vignette');
 
@@ -116,6 +117,7 @@ const G = {
   loadStages: [],
   // ending cutscene + island builder (free mode)
   endingActive: false, endingCardOpen: false,
+  introCine: null,
   freeEdit: { active: false, tool: 'move', addType: null, addRot: 0, selectedId: null, drag: null, undo: [], ghostPos: null, ghostOk: false, ghostReason: '' },
 };
 const HOME = new THREE.Vector3(LAYOUT_HOME.x, LAYOUT_HOME.y, LAYOUT_HOME.z);
@@ -564,6 +566,157 @@ function setView(v = {}, instant = true) {
   CAM.yawVel = CAM.pitchVel = 0; CAM.resetting = false;
   if (instant) snapCamera();
 }
+
+// ---------- opening cutscene: camera close-up controller ----------
+const _introHead = new THREE.Vector3(), _introPose = new THREE.Vector3(), _introLook = new THREE.Vector3(), _introLook2 = new THREE.Vector3();
+let introCineHiddenT = null;
+function introCamDistance() {
+  // portrait phones pull the close-up back a little, otherwise his ears would leave the frame
+  const ds = CAM.distScale || 1;
+  return INTRO_SHOT.dist * (ds > 1.28 ? 1.28 + (ds - 1.28) * .5 : 1);
+}
+function startIntroCutscene() {
+  if (G.introCine) return;
+  if (introCineHiddenT) { clearTimeout(introCineHiddenT); introCineHiddenT = null; }
+  const cam = {
+    phase: 'in', t: 0, phaseStart: performance.now(),
+    inDur: REDUCED_MOTION ? .55 : 1.45, outDur: REDUCED_MOTION ? .4 : 1.15,
+    dist: introCamDistance(), follow: null,
+    startPos: camera.position.clone(), startLook: CAM.look.clone(),
+    fromPos: new THREE.Vector3(), fromLook: new THREE.Vector3(),
+    outWalkFrom: new THREE.Vector3(), outYawFrom: hammy.root.rotation.y,
+    curLook: CAM.look.clone(),
+    walkFrom: hammy.root.position.clone(), walkTo: null,
+    walkYaw0: hammy.root.rotation.y, walkYaw1: wrapYaw(CAM.yaw), walkDY: 0, walkDur: .8,
+    skipped: false, cancelWait: null,
+  };
+  // he takes a couple of steps toward the camera before the lens comes right up to his face
+  const dir = new THREE.Vector3(camera.position.x - cam.walkFrom.x, 0, camera.position.z - cam.walkFrom.z);
+  if (dir.lengthSq() < 1e-4) dir.set(Math.sin(CAM.yaw), 0, Math.cos(CAM.yaw));
+  dir.normalize();
+  cam.walkTo = cam.walkFrom.clone().addScaledVector(dir, .8);
+  cam.walkTo.y = groundHeightAt(cam.walkTo.x, cam.walkTo.z);
+  cam.walkDur = cam.inDur * .8;
+  let dy = cam.walkYaw1 - cam.walkYaw0; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+  cam.walkDY = dy;
+  G.introCine = cam;
+  bubbleEl.classList.add('cine');
+  introCineEl.classList.remove('hidden');
+  requestAnimationFrame(() => { if (G.introCine) introCineEl.classList.add('show'); });
+  document.body.classList.add('intro-on');
+  audio.squeak();
+  hammy.setAction('walk', cam.walkDur, 'idle');
+  syncHUD();
+}
+function introSleep(ms) {
+  return new Promise(resolve => {
+    const ic = G.introCine;
+    if (!ic || ic.skipped || ic.phase === 'out') return resolve(false);
+    let done = false;
+    const finish = ok => {
+      if (done) return; done = true; clearTimeout(to);
+      if (ic.cancelWait === finish) ic.cancelWait = null;
+      resolve(!!ok && !!G.introCine && !G.introCine.skipped);
+    };
+    const to = setTimeout(() => finish(true), Math.max(0, ms));
+    ic.cancelWait = finish;
+  });
+}
+function beginIntroFarewell(short = false) {
+  const ic = G.introCine;
+  if (!ic || ic.phase === 'out') return;
+  ic.phase = 'out'; ic.t = 0; ic.phaseStart = performance.now();
+  if (short) ic.outDur = REDUCED_MOTION ? .25 : .5;
+  ic.fromPos.copy(camera.position);
+  ic.fromLook.copy(ic.curLook);
+  ic.outWalkFrom.copy(hammy.root.position);
+  ic.outYawFrom = hammy.root.rotation.y;
+}
+function skipIntroCutscene() {
+  const ic = G.introCine;
+  if (!ic || ic.phase === 'out') return false;
+  ic.skipped = true;
+  const cancel = ic.cancelWait;
+  if (cancel) cancel(false);
+  beginIntroFarewell(true);
+  return true;
+}
+function finishIntroCutscene() {
+  if (!G.introCine) return;
+  G.introCine = null;
+  hammy.root.position.copy(HOME); hammy.root.rotation.y = .4;
+  hammy.setAction('idle', 0);
+  CAM.zoomTarget = 1; CAM.zoom = 1; CAM.userZoom = 1; CAM.resetting = false; CAM.yawVel = 0; CAM.pitchVel = 0;
+  snapCamera();
+  // cutscene captions never outlive the cutscene (skip can land mid-line)
+  if (bubbleEl.classList.contains('cine')) { clearTimeout(bubbleTimer); hideBubble(); }
+  bubbleEl.classList.remove('cine');
+  document.body.classList.remove('intro-on');
+  introCineEl.classList.remove('show');
+  if (introCineHiddenT) clearTimeout(introCineHiddenT);
+  introCineHiddenT = setTimeout(() => { if (!G.introCine) introCineEl.classList.add('hidden'); introCineHiddenT = null; }, REDUCED_MOTION ? 0 : 560);
+  syncHUD();
+}
+function waitIntroOut() {
+  return new Promise(resolve => {
+    const t0 = performance.now();
+    (function check() {
+      if (!G.introCine) return resolve();
+      if (performance.now() - t0 > 5000) { finishIntroCutscene(); return resolve(); }
+      setTimeout(check, 40);
+    })();
+  });
+}
+
+// Plays the opening close-up cutscene: approach -> wave & introduce -> glide back.
+async function playIntroCutscene(lines) {
+  startIntroCutscene();
+  let alive = await introSleep(Math.max(0, Math.round((G.introCine?.inDur || 1) * 1000 - 140)));
+  const acts = ['wave', 'hop', 'notice', 'blush', 'wave', 'cheer'];
+  for (let i = 0; alive && i < lines.length; i++) {
+    const ic = G.introCine;
+    if (!ic || ic.skipped || ic.phase === 'out' || ic.paused) break;
+    const text = lines[i];
+    hammy.setAction(acts[i % acts.length], 2.1, 'idle');
+    if (i === 0 || i === lines.length - 1) audio.squeak(); else audio.pop();
+    if (G.isBirthday && i === Math.min(1, lines.length - 1)) {
+      confetti.burst(new THREE.Vector3(0, 2.5, .9), { n: 90 }); audio.confetti();
+    }
+    const dur = clamp(2100 + text.length * 18, 2600, 3900);
+    say(text, dur);
+    alive = await introSleep(dur - 300);
+  }
+  if (G.introCine?.paused) return;
+  hideBubble();
+  if (G.introCine && G.introCine.phase !== 'out') beginIntroFarewell(!!G.introCine.skipped);
+  await waitIntroOut();
+}
+
+// Debug helper (?debug): freeze the opening cutscene on its close-up hold pose so it can be inspected.
+function previewIntroHold() {
+  if (!G.introCine) startIntroCutscene();
+  const ic = G.introCine;
+  if (!ic) return null;
+  ic.paused = true;
+  const cancel = ic.cancelWait;
+  if (cancel) { ic.cancelWait = null; cancel(false); }
+  ic.phase = 'hold'; ic.t = 0; ic.phaseStart = performance.now();
+  hammy.root.position.copy(ic.walkTo);
+  hammy.root.rotation.y = ic.walkYaw1;
+  hammy.setAction('wave', 2.4, 'idle');
+  hammy.update(.112, performance.now() / 1000);
+  hammy.head.getWorldPosition(_introHead);
+  ic.follow = _introHead.clone();
+  const pose = introCloseupPose(ic.follow, CAM, ic.dist);
+  camera.position.set(pose.pos.x, pose.pos.y, pose.pos.z);
+  ic.curLook.set(pose.look.x, pose.look.y, pose.look.z);
+  camera.lookAt(ic.curLook);
+  const lines = introCutsceneLines(buildCtx(), Math.random);
+  say(lines[Math.min(1, lines.length - 1)], 60000);
+  syncHUD();
+  return { head: _introHead.toArray(), cam: camera.position.toArray(), dist: ic.dist };
+}
+
 function updateCamera(dt) {
   // ending cutscene: cinematic sweep around the gathering in front of the cottage
   if (G.endingActive) {
@@ -579,6 +732,62 @@ function updateCamera(dt) {
     const damp = 1 - Math.pow(.012, dt);
     camera.position.lerp(_camT, k < 1 ? Math.max(damp, .08) : damp);
     camera.lookAt(C.fx, C.fy, C.fz);
+    skyDome.position.copy(camera.position);
+    stars.position.copy(camera.position);
+    return;
+  }
+  // opening cutscene: dolly in to a tight close-up of Hammy's face, hold, then glide back out
+  if (G.introCine) {
+    const ic = G.introCine, tt = performance.now() / 1000;
+    ic.t = Math.max(0, (performance.now() - ic.phaseStart) / 1000);
+    hammy.head.getWorldPosition(_introHead);
+    if (!ic.follow) ic.follow = _introHead.clone();
+    else ic.follow.lerp(_introHead, 1 - Math.pow(.0025, dt));
+    const pose = introCloseupPose(ic.follow, CAM, ic.dist);
+    _introPose.set(pose.pos.x, pose.pos.y, pose.pos.z);
+    _introLook.set(pose.look.x, pose.look.y, pose.look.z);
+    if (ic.phase === 'in') {
+      const k = clamp(ic.t / ic.inDur, 0, 1), e = ease(k);
+      camera.position.lerpVectors(ic.startPos, _introPose, e);
+      _introLook2.lerpVectors(ic.startLook, _introLook, e);
+      camera.lookAt(_introLook2);
+      ic.curLook.copy(_introLook2);
+      const wk = clamp(ic.t / ic.walkDur, 0, 1);
+      if (wk < 1) {
+        // walk toward the lens while turning to face it
+        hammy.root.position.lerpVectors(ic.walkFrom, ic.walkTo, ease(wk));
+        const turn = ease(clamp(wk / .42, 0, 1));
+        hammy.root.rotation.y = ic.walkYaw0 + ic.walkDY * turn;
+      }
+      if (ic.t >= ic.inDur) {
+        ic.phase = 'hold'; ic.t = 0; ic.phaseStart = performance.now();
+        hammy.root.position.copy(ic.walkTo); hammy.root.rotation.y = ic.walkYaw1;
+      }
+    } else if (ic.phase === 'hold') {
+      _introLook2.copy(_introLook);
+      if (!REDUCED_MOTION) {
+        // barely-there handheld drift keeps the close-up alive without jitter
+        _introPose.x += Math.sin(tt * .9) * .025;
+        _introPose.y += Math.sin(tt * 1.25) * .015;
+        _introPose.z += Math.cos(tt * .75) * .02;
+        _introLook2.y += Math.sin(tt * .8) * .008;
+      }
+      camera.position.copy(_introPose);
+      camera.lookAt(_introLook2);
+      ic.curLook.copy(_introLook2);
+    } else {
+      const k = clamp(ic.t / ic.outDur, 0, 1), e = ease(k);
+      const off = orbitOffset(CAM, 1, CAM.distScale);
+      _introPose.set(CAM.look.x + off.x, CAM.look.y + off.y, CAM.look.z + off.z);
+      camera.position.lerpVectors(ic.fromPos, _introPose, e);
+      _introLook2.lerpVectors(ic.fromLook, CAM.look, e);
+      camera.lookAt(_introLook2);
+      ic.curLook.copy(_introLook2);
+      const wk = clamp(ic.t / Math.max(.08, ic.outDur * .82), 0, 1), we = ease(wk);
+      hammy.root.position.lerpVectors(ic.outWalkFrom, HOME, we);
+      hammy.root.rotation.y = ic.outYawFrom + wrapYaw(.4 - ic.outYawFrom) * we;
+      if (k >= 1) finishIntroCutscene();
+    }
     skyDome.position.copy(camera.position);
     stars.position.copy(camera.position);
     return;
@@ -776,7 +985,7 @@ function syncHUD() {
   // the HUD belongs to free play only: keep it out of the ending cutscene / card and finale dialog
   if (hudEl) {
     const finaleOpen = !!finaleEl && !finaleEl.classList.contains('hidden');
-    hudEl.classList.toggle('hidden', !!G.endingActive || finaleOpen);
+    hudEl.classList.toggle('hidden', !!G.endingActive || finaleOpen || !!G.introCine);
   }
   $('#bar-love').style.width = clamp(s.stats.love, 0, 100) + '%';
   $('#bar-food').style.width = clamp(s.stats.food, 0, 100) + '%';
@@ -3282,36 +3491,21 @@ async function startGame() {
   loaderEl.classList.add('fade');
   setTimeout(() => loaderEl.classList.add('hidden'), 800);
   startEl.classList.add('hidden');
-  hudEl.classList.remove('hidden');
   audio.init(); audio.resume(); audio.startMusic();
   audio.setMuted(!!G.state.settings.muted);
   updateSoundIcon();
   trace('audio ok');
   refreshCalendar();
-  syncWeather(); trace('syncWeather'); syncHUD(); trace('syncHUD'); syncWorld(); trace('syncWorld');
+  syncWeather(); trace('syncWeather'); syncWorld(); trace('syncWorld');
   G.state.flags.metIntro = true;
   checkAch(); trace('checkAch');
-  await wait(600);
-  trace('after 600');
-  let ctx = buildCtx();
+  await wait(180);
   trace('ctx built');
-  const lines = greetingLines(ctx, Math.random);
-  CAM.zoomTarget = 1.4;
-  trace('A1', lines[0]);
-  hammy.setAction('notice', 1.2, 'wave'); trace('A2'); audio.squeak(); trace('A3');
-  await wait(900);
-  trace('A4');
-  say(lines[0], 3000); await wait(2500);
-  trace('A5');
-  hammy.setAction('hop', 1.4, 'wave'); audio.squeak();
-  if (G.isBirthday) { confetti.burst(new THREE.Vector3(0, 2.5, .9), { n: 90 }); audio.confetti(); }
-  trace('A6');
-  say(lines[1], 3200); await wait(2600);
-  trace('A7');
-  hammy.setAction('wave', 2.2, 'idle'); audio.bell();
-  say(lines[2], 4200); await wait(3400);
-  trace('A8');
+  const lines = introCutsceneLines(buildCtx(), Math.random);
+  await playIntroCutscene(lines);
+  trace('intro cutscene done');
   CAM.zoomTarget = 1;
+  syncHUD();
   // helpful hints: mail / daily quest / rain
   const ctx2 = buildCtx();
   if (G.visitInfo && G.visitInfo.rainWatered > 0) {
@@ -3619,6 +3813,18 @@ addEventListener('pointermove', e => {
 
 // =================== UI EVENT BINDINGS ===================
 function initEvents() {
+  // selecting/dragging game UI text is always accidental here; only real inputs keep native selection
+  addEventListener('selectstart', e => {
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+  });
+  addEventListener('dragstart', e => {
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+  });
+  if (introSkipBtn) introSkipBtn.addEventListener('click', e => { e.stopPropagation(); skipIntroCutscene(); });
   // start screen
   $('#name-form').addEventListener('submit', e => {
     e.preventDefault();
@@ -3671,6 +3877,10 @@ function initEvents() {
   });
   // Escape closes the topmost panel or leaves the island builder; R rotates the placement ghost
   addEventListener('keydown', e => {
+    if (G.introCine) {
+      if (e.key === 'Escape') { skipIntroCutscene(); e.preventDefault(); }
+      return;
+    }
     if (e.key === 'Tab' && !G.vnOpen) {
       const open = document.querySelector('.modal:not(.hidden)');
       if (open && trapFocus(e, open)) return;
@@ -3952,8 +4162,8 @@ function tickBody(dt, time) {
   // autosave
   G.autosave -= dt;
   if (G.autosave <= 0) { G.autosave = CONFIG.autosaveMs / 1000; if (G.state && G.phase !== 'boot') saveNow(); }
-  // speech bubble follows the hamster
-  if (!bubbleEl.classList.contains('hidden')) {
+  // speech bubble follows the hamster (cutscene captions stay centered above the letterbox)
+  if (!bubbleEl.classList.contains('hidden') && !bubbleEl.classList.contains('cine')) {
     const s = hamsterScreen();
     bubbleEl.style.left = s.x + 'px'; bubbleEl.style.top = (s.y - 12) + 'px';
   }
@@ -4059,7 +4269,9 @@ if (DEBUG) {
     canPlaceFreeObject, FREE_PROPS,
     feedItem, doPet, doPlay, doGift, doBrush, doPhoto, doHarvest, doWater, doWaterAll,
     chooseSeed, openSeedPicker, buyItem, sellItem, sellAll, openStarGame, startStarGame, endStarGame, closeStarGame,
-    checkAch, settleQuest, questTick, startGame, enterNight, enterMorning, setDayTarget, updateDayNight,
+    checkAch, settleQuest, questTick, startGame, skipIntroCutscene, enterNight, enterMorning, setDayTarget, updateDayNight,
+    playIntro: () => playIntroCutscene(introCutsceneLines(buildCtx(), Math.random)),
+    previewIntroHold,
     pickHamsterAt(x, y) { return rayHits(hammy.root, { clientX: x, clientY: y }); },
     resetView, showCamHint, hideCamHint, setView, snapCamera,
     wx: weatherFX, freeze(v = true) { G.frozen = !!v; G._renderDirty = true; },

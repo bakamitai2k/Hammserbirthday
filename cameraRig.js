@@ -56,6 +56,33 @@ export function zoomFromWheel(current, deltaY) {
   return clampZoom(num(current, 1) * Math.exp(-num(deltaY, 0) * 0.0011));
 }
 
+// Opening cutscene close-up: a tiny cinematic camera right in front of Hammy's face.
+// The hamster faces the camera along its yaw, so the lens sits at that same azimuth
+// with a low, eye-level pitch; the head fills most of the frame like a portrait close-up.
+export const INTRO_SHOT = Object.freeze({ pitch: 0.11, dist: 2.35, lookLift: 0 });
+export function introCloseupPose(head, view, dist = INTRO_SHOT.dist) {
+  const yaw = wrapYaw(num(view?.yaw, VIEW_DEFAULT.yaw));
+  const pitch = INTRO_SHOT.pitch;
+  const d = Math.max(1.4, Math.min(6, num(dist, INTRO_SHOT.dist)));
+  const look = {
+    x: num(head?.x, 0),
+    y: num(head?.y, 1.5) + INTRO_SHOT.lookLift,
+    z: num(head?.z, 0),
+  };
+  const cp = Math.cos(pitch);
+  return {
+    yaw,
+    pitch,
+    dist: d,
+    look,
+    pos: {
+      x: look.x + Math.sin(yaw) * cp * d,
+      y: look.y + Math.sin(pitch) * d,
+      z: look.z + Math.cos(yaw) * cp * d,
+    },
+  };
+}
+
 // Blend a view toward the default framing (used by the reset button); t in [0, 1].
 export function blendToDefault(view, t) {
   const k = Math.max(0, Math.min(1, num(t, 0)));
